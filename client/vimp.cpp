@@ -3863,6 +3863,9 @@ void motionStep(Remote& rm, uint64_t now) {
     if (rm.motionQ.size() != waiting) rm.haveMotionShown = true;
 }
 
+// How far past its newest pose this car is carried: vimp_car_predict_ms, or as far as its driver's line needs.
+int carPredictMs(const Remote& rm) { return interp::carPredictMs(g_cfg.carPredictMs, rm.delay.ms); }
+
 // The pose at timeline time `t`: between the samples around it (on a Hermite curve, interp.h), or
 // the last one carried forward to a bounded point. See the generic replay model in proto/src/timeline.rs.
 bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
@@ -3878,7 +3881,7 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
             // heading guessed one pose ahead was 0.054 rad off held, 0.011 run on.
             float rate = last.second.hasSpin ? last.second.spin[2] : 0.0f;
             if (!std::isfinite(rate) || std::fabs(rate) > interp::kMaxTurnRate) rate = 0.0f;
-            float dt = static_cast<float>(ms) / 1000.0f, h = static_cast<float>(g_cfg.carPredictMs) / 1000.0f;
+            float dt = static_cast<float>(ms) / 1000.0f, h = static_cast<float>(carPredictMs(rm)) / 1000.0f;
             // Its driver's speeding up or braking over its last 100 ms of poses goes on for a moment too.
             float accel = 0.0f;
             for (size_t i = rm.samples.size() - 1; i-- > 0;) {
@@ -5079,8 +5082,8 @@ bool smoothPose(const Remote& rm, uint32_t t, Pose& p) {
 // behind as people on foot are. Races side by side, a car passing a player and two cars touching happen
 // where they do for its driver. A car is steered by its velocity and its physics smooths its way, so it needs no pose
 // on both sides of its moment: past its newest pose it is carried on, turning at its spin (poseAt, interp::carryOn),
-// at most car_predict_ms (vimp_car_predict_ms, 300; a line slower than that has its cars drawn that far past their
-// newest pose); once even the time the others are shown at passes that (its driver went quiet) it brakes to a stop. A
+// at most carPredictMs (vimp_car_predict_ms, 300; as far as 500 on a line that needs it; a slower one has its cars drawn
+// that far past their newest pose); once even the time the others are shown at passes that (its driver went quiet) it brakes to a stop. A
 // new pose that moves the point it follows is eased in (errorBlendMs, driveVehicle). At 30 m/s each 10 ms is 30 cm.
 // Until 0.3.4 it aimed 80 ms past the time the others are shown at, at most 60 ms past its newest pose
 // (car_lead_ms, car_lead_past_ms). The mirror keeps its own delay.
@@ -5088,7 +5091,7 @@ uint32_t carTime(const Remote& rm, uint64_t now) {
     uint32_t rt = renderTime(rm, now);
     if (rm.localClock || rm.samples.empty()) return rt;
     uint32_t t = sharedNow(now);
-    uint32_t cap = rm.samples.back().first + static_cast<uint32_t>(g_cfg.carPredictMs);
+    uint32_t cap = rm.samples.back().first + static_cast<uint32_t>(carPredictMs(rm));
     if (tdiff(t, cap) > 0) t = cap;
     if (tdiff(t, rt) < 0) t = rt;
     return g_riding.ease.at(t, rt - smoothride::kBehindMs);
@@ -5308,11 +5311,11 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     const uint64_t frame = rm.carPrevT && now > rm.carPrevT ? now - rm.carPrevT : 0;
     const float moved = std::hypot(cur.x - rm.carSpot[0], cur.y - rm.carSpot[1]);
     const bool bike = rm.carBike.value_or(false);
-    const bool fresh = age >= 0 && age < g_cfg.carPredictMs;
-    const bool atLimit = bike && wheels && errH < 2.4f && g_cfg.carPredictMs > 0 &&
-                         age >= std::min(g_cfg.carPredictMs, 300);
+    const int predictMs = carPredictMs(rm);
+    const bool fresh = age >= 0 && age < predictMs;
+    const bool atLimit = bike && wheels && errH < 2.4f && predictMs > 0 && age >= std::min(predictMs, 300);
     // Losing the next pose must not turn a bounded wake into a jump across the remaining gap.
-    const bool keepWaking = bike && rm.carCarried && grounded && g_cfg.carPredictMs > 0 && age >= g_cfg.carPredictMs;
+    const bool keepWaking = bike && rm.carCarried && grounded && predictMs > 0 && age >= predictMs;
     const bool driver = rm.carBike.has_value() && !snap && !rm.localClock && p.hasSpin &&
                         (fresh || atLimit || keepWaking) && remoteDriver(id);
     const bool freshDriver = fresh && driver;
@@ -5341,7 +5344,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                             errH > 0.2f && moved < 0.01f && std::fabs(dz) < 0.4f;
     // A bike's suspension and rider bank it into the turn. Writing the driver's
     // tilt against them on each update interrupts the lean and wheel contact.
-    const float assist = bike ? interp::bikeAssist(age, g_cfg.carPredictMs, errH, wheels) : 0.f;
+    const float assist = bike ? interp::bikeAssist(age, predictMs, errH, wheels) : 0.f;
     // When prediction runs out on the road, do not suddenly force the
     // last received bank against the springs.
     const bool stable = bike && grounded && driver && !rm.carCarried && !stuck && frame && frame <= 100 &&
@@ -5539,7 +5542,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         // Close it through horizontal velocity without writing more rotations against the springs.
         float pull = g_cfg.carPull;
         if (((onRoad && level) || steerBike) && poseHoriz > 2.0f)
-            pull = interp::bendPull(pull, errH, p.spin[2], frame, age, braking, steerBike ? 150 : g_cfg.carPredictMs);  // (a bike: as measured before)
+            pull = interp::bendPull(pull, errH, p.spin[2], frame, age, braking, steerBike ? 150 : predictMs);  // (a bike: as measured before)
         float cx = dx * pull, cy = dy * pull, c = std::sqrt(cx * cx + cy * cy);
         if (c > 12.f) { cx *= 12.f / c; cy *= 12.f / c; }
         vx += cx;
@@ -5689,7 +5692,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         if (!rm.localClock)
             logf("car %u: drawn %.0f ms past its newest pose, %.0f ms behind the present (car_predict_ms %d); %u steps "
                  "eased in, largest %.1f m (over %d ms)",
-                 id, cs.aheadSum / cs.n, cs.behindSum / cs.n, g_cfg.carPredictMs, rm.blend.blends - rm.carBlendsSeen,
+                 id, cs.aheadSum / cs.n, cs.behindSum / cs.n, predictMs, rm.blend.blends - rm.carBlendsSeen,
                  rm.blend.largest, g_cfg.errorBlendMs);
         if (g_riding.car == id && g_riding.frames) {
             logf("car %u: we ride in it: turned by pushes in %d%% of frames, written in %d%%; its turning changed by at most %.0f deg/s "

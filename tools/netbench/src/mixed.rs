@@ -64,6 +64,9 @@ pub struct Play {
     car_lead: f32,
     /// vimp_car_predict_ms
     predict_ms: i32,
+    /// carPredictMs: on a slow line this much past the delay of the copy, at most predict_most_ms (0: predict_ms everywhere).
+    predict_spare_ms: i32,
+    predict_most_ms: i32,
     /// ahead_ms: a person on the move is aimed this much past the delayed time...
     ahead_ms: i32,
     /// ...but at most this far past their newest pose. The game: 0 (ahead_cap).
@@ -84,6 +87,8 @@ impl Default for Play {
             blend_ms: 200.0,
             car_lead: 1.0,
             predict_ms: 300,
+            predict_spare_ms: 100,
+            predict_most_ms: 500,
             ahead_ms: 500,
             past_ms: 0,
             run_on_ms: 150,
@@ -112,6 +117,8 @@ impl std::str::FromStr for Play {
                 "blend_ms" => p.blend_ms = f,
                 "car_lead" if f <= 1.0 => p.car_lead = f,
                 "predict_ms" => p.predict_ms = f as i32,
+                "predict_spare_ms" => p.predict_spare_ms = f as i32,
+                "predict_most_ms" => p.predict_most_ms = f as i32,
                 "ahead_ms" => p.ahead_ms = f as i32,
                 "past_ms" => p.past_ms = f as i32,
                 "run_on_ms" => p.run_on_ms = f as i32,
@@ -379,6 +386,14 @@ struct Copy {
     last: Option<(V2, V2)>,
 }
 
+/// client/interp.h `carPredictMs`.
+fn car_predict_ms(play: &Play, delay: f32) -> i32 {
+    if play.predict_ms <= 0 {
+        return 0;
+    }
+    play.predict_ms.max((delay.round() as i32 + play.predict_spare_ms).min(play.predict_most_ms))
+}
+
 /// What a remote's poses say at `t`, with how far past the newest one that is (ms).
 fn car_at(tl: &Timeline, spin: f32, t: u32, predict_ms: i32) -> Option<(V2, V2, i32)> {
     let (newest, last) = tl.nth(tl.len().checked_sub(1)?)?;
@@ -433,14 +448,15 @@ impl Copy {
             // carTime
             let due = rt.wrapping_add((d * play.car_lead).round() as u32);
             let mut t = due;
-            let cap = newest.wrapping_add(play.predict_ms as u32);
+            let predict_ms = car_predict_ms(play, d);
+            let cap = newest.wrapping_add(predict_ms as u32);
             if tdiff(t, cap) > 0 {
                 t = cap;
             }
             if tdiff(rt, t) > 0 {
                 t = rt;
             }
-            let (p, v, age) = car_at(tl, spin, t, play.predict_ms)?;
+            let (p, v, age) = car_at(tl, spin, t, predict_ms)?;
             let to = self.blend.step(p, v, now, play.blend_ms, 15.0);
             // driveVehicle: it has moved with the velocity given at the last frame; now it gets the pose's and a pull
             // towards its place, 12 m/s at most. 15 m off: put there.
@@ -451,7 +467,7 @@ impl Copy {
                 (at, off) = (to, [0.0; 2]);
             }
             let gap = len(off);
-            let pull = if len(v) > 2.0 { bend_pull(gap, spin, dt, age, play.predict_ms) } else { 4.0 };
+            let pull = if len(v) > 2.0 { bend_pull(gap, spin, dt, age, predict_ms) } else { 4.0 };
             let k = pull.min(12.0 / gap.max(1e-6));
             self.body = Some((at, [v[0] + off[0] * k, v[1] + off[1] * k]));
             return Some(Drawn { at, t, due, past: age.max(0) });
@@ -952,6 +968,16 @@ mod tests {
         assert_eq!(pair(&r, 0, false, 0, 0).off.bins, pair(&r, 1, false, 0, 0).off.bins);
     }
 
+    /// Two on slow lines: the way of both is over vimp_car_predict_ms, and the car was held that far past its newest pose.
+    #[test]
+    fn a_car_is_carried_as_far_as_the_line_needs() {
+        let r = run(&opts(12), &mix(&[40, 300], &["game", "predict_most_ms=0"]), 2);
+        let (line, fixed) = (pair(&r, 0, true, 1, 1), pair(&r, 1, true, 1, 1));
+        assert!(line.off.pct(0.95) < 0.3 * fixed.off.pct(0.95), "{} {}", line.off.pct(0.95), fixed.off.pct(0.95));
+        // Nothing changes on a fast one.
+        assert_eq!(pair(&r, 0, true, 0, 0).off.bins, pair(&r, 1, true, 0, 0).off.bins);
+    }
+
     #[test]
     fn the_same_seed_gives_the_same_mixed_run() {
         let go = || run(&opts(6), &mix(&[30, 200], &["game"]), 3);
@@ -996,6 +1022,9 @@ mod tests {
         near(&x, &[0.0, 0.2, 0.4, 0.7, 1.0, 20.0, 20.2]);
         let late = (0..41).map(|i| i * 37 % 101).collect();
         near(&[delay_target(&late, 33.0, &Play::default())], &[133.0]);
+        let horizon = |s: &str, delay| car_predict_ms(&s.parse().unwrap(), delay);
+        assert_eq!([70.0, 200.0, 260.4, 380.0, 700.0].map(|d| horizon("game", d)), [300, 300, 360, 480, 500]);
+        assert_eq!((horizon("predict_ms=0", 400.0), horizon("predict_ms=150", 90.0), horizon("predict_most_ms=0", 400.0)), (0, 190, 300));
         let mut tl = Timeline::default();
         let mut t = 0;
         for i in 0..22 {

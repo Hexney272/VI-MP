@@ -192,7 +192,7 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_max_dgram_bytes 1200
 #set vimp_delay_max_ms 700
 # Remote cars are drawn where their driver is now, carried past their newest pose by at most vimp_car_predict_ms
-# (0..500; a line slower than that shows its cars that far ahead of their newest pose). A correction a new pose makes
+# (0..500; for two players on slow lines as far as they need, 500 at most). A correction a new pose makes
 # is eased in over vimp_error_blend_ms (0..1000), for cars and people.
 #set vimp_car_predict_ms 300
 #set vimp_error_blend_ms 200

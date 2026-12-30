@@ -150,7 +150,7 @@ client's pose rate is fixed at 30, near or far, and the near rate (60 near anoth
 The runs above give every player the same line and draw every copy a delay behind the clock. Since 0.3.5 a game does
 neither. `--pings` puts players on different lines in one server and draws each copy as `vimp.dll` does:
 
-- **a car** where its driver is **now**: carried past its newest pose for up to `vimp_car_predict_ms` (300), and driven
+- **a car** where its driver is **now**: carried past its newest pose for up to `vimp_car_predict_ms` (300, more on a slow line), and driven
   there by its velocity (`carTime`, `carryOn`, `driveVehicle`);
 - **a person** on the move at their **newest pose**, never past it (`ahead_ms`).
 
@@ -165,7 +165,7 @@ cargo run --release -p vimp-netbench -- --pings 30,100,200 --players 24 --secs 3
 ```
 
 `--play` keys: `delay_ms`, `delay_max_ms`, `margin_ms`, `pct`, `window` (the adaptive delay), `blend_ms`, `car_lead` (0: a delay
-behind, 1: the present), `predict_ms`, `ahead_ms`, `past_ms` (how far past the newest pose a person is aimed, never past the
+behind, 1: the present), `predict_ms`, `predict_spare_ms`, `predict_most_ms`, `ahead_ms`, `past_ms` (how far past the newest pose a person is aimed, never past the
 present; the game: 0) and `run_on_ms`. All variants of a run see the same datagrams, so any difference is the playback.
 
 | Column | Meaning |
@@ -225,8 +225,19 @@ only the pair 300 with 300:
 | `predict_ms=400` | 0.34 | 2 | 1.05 | 8 |
 | `predict_ms=500` | 0.34 | 2 | 0.51 | 2 |
 
-**Candidate:** `vimp_car_predict_ms 400`. It changes nothing for a pair under 300 ms. A driver whose game goes quiet is
-carried 100 ms further before the car brakes. No code needed: a server can set it today.
+**In the game since** (`interp::carPredictMs`): the 300 ms stay for a line that does well with them, and a pair on slow lines
+gets what it needs, the delay its poses need (`jitter.h`) and 100 ms, 500 at most. `predict_most_ms=0` is the way before.
+off_p95_m, `--pings 100,200,300`, seeds 1-4:
+
+| pair | before | now | rough line: before | now |
+| --- | --- | --- | --- | --- |
+| 100 with 100 | 0.09 | 0.09 | 0.17 | 0.17 |
+| 200 with 200 | 0.19 | 0.19 | 0.35 | 0.31 |
+| 200 with 300 | 0.51 | 0.26 | 2.72 | 0.44 |
+| 300 with 300 | 2.95 | 0.34 | 4.10 | 0.51 |
+
+`predict_ms=500` for everyone measures the same here, but a car at 30 m/s whose driver goes quiet then stops 6 m further
+on (22.5 m instead of 16.5), on a fast line too. The price is on slow lines only: astray_p95_m 0.23 to 0.31 (rough: 0.24 to 0.46).
 
 ### Carrying people past their newest pose
 

@@ -369,6 +369,18 @@ int main(int argc, char** argv) {
         const float up = interp::bikeBank(sign * .4f, sign * .45f, sign * .2f, 17, 1.f, 0.0035f, true);
         check(sign * up == .4f, "a held bank does not keep a bike down");
     }
+    {
+        using interp::carPredictMs;
+        check(carPredictMs(300, 70.f) == 300 && carPredictMs(300, 200.f) == 300 && carPredictMs(300, -1.f) == 300, "a car on a fast line, or one not timed yet: as the server has it");
+        check(carPredictMs(300, 260.4f) == 360 && carPredictMs(300, 380.f) == 480 && carPredictMs(300, 700.f) == 500, "on a slow line as far as it needs, 500 ms at most");
+        check(carPredictMs(0, 400.f) == 0 && carPredictMs(150, 90.f) == 190 && carPredictMs(500, 90.f) == 500 && carPredictMs(300, NAN) == 300, "0 stays off, 500 stays 500");
+        // Its driver goes quiet at 30 m/s: on a fast line it stops where it did.
+        const float p[3] = {}, v[3] = {0, 30, 0};
+        float a[3], b[3], w[3];
+        interp::carryOn(p, v, 0, 5, carPredictMs(300, 120.f) / 1000.f, a, w);
+        interp::carryOn(p, v, 0, 5, .3f, b, w);
+        check(a[1] == b[1] && w[1] == 0.f, "a quiet driver's car on a fast line runs on no further");
+    }
     for (int end : {1, 120, 300, 450}) {
         float prev = 1.f;
         bool decreasing = true;

@@ -941,7 +941,7 @@ choice of key was made before HELLO.
   wire.
 - Cars in the present (after 0.3.4, client/vimp.cpp `carTime`, client/interp.h `carryOn`): a remote car is drawn
   where its driver is now on the shared clock, not behind as people on foot are. Past its newest pose it
-  is carried on by its velocity, turning at its spin, for at most `vimp_car_predict_ms` (300; a line slower than that
+  is carried on by its velocity, turning at its spin, for at most `vimp_car_predict_ms` (300; up to 500 when the lines of both are slow; one slower than that
   shows it that far past its newest pose), and by its driver's speeding up or braking over the last 100 ms, fading over
   0.4 s. Its place, velocity and turn are those of its poses of the last 140 ms (`interp::steady`), not of the newest
   alone, whose velocity is one frame's; the help in bends and under braking lasts as long; once even the time people are shown at passes that, its driver has gone

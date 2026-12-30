@@ -194,6 +194,18 @@ inline float yawOf(float heading, float pitch, float roll, const float vel[3]) {
 }
 inline bool tilted(const float rot[2]) { return std::fabs(rot[0]) > kTilted || std::fabs(rot[1]) > kTilted; }
 
+// How far past its newest pose a car is carried (ms). `serverMs` is vimp_car_predict_ms: enough for lines up to some 250 ms
+// of ping each. When both the driver's and ours are slower, its poses come later than that, and the car was held there,
+// metres behind its driver, on every pose. `delayMs` is how far behind the clock the driver's poses need us to draw
+// (jitter::Delay: their lateness, an interval and a margin), so a little past it reaches the present on that line too.
+// Only as far as the line needs, not for everyone: a car whose driver goes quiet runs on this long before it brakes.
+constexpr int kCarPredictSpareMs = 100, kCarPredictMostMs = 500;
+inline int carPredictMs(int serverMs, float delayMs) {
+    if (serverMs <= 0) return 0;
+    if (!std::isfinite(delayMs)) return serverMs;
+    return std::max(serverMs, static_cast<int>(std::min(delayMs + kCarPredictSpareMs + 0.5f, static_cast<float>(kCarPredictMostMs))));
+}
+
 // Give fresh poses the full assist. Fade it over the second half of the
 // prediction window. On the wheels, allow one more correction width for
 // the suspension to settle instead of switching on a small change in gap.
