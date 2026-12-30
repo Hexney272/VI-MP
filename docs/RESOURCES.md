@@ -320,6 +320,12 @@ MySQL.update('UPDATE users SET money = ? WHERE id = ?', { money + 50, id }, func
   one is NULL.
 - Answers as oxmysql gives them: rows as tables by column name, `tinyint(1)` and `boolean` columns as true/false,
   DATE, DATETIME and TIMESTAMP as milliseconds since 1970 (UTC), `{ affectedRows, insertId }` for the rest.
+- What frameworks ask to bring a table up to date works as in MySQL: `information_schema.TABLES`, `COLUMNS` and
+  `STATISTICS`, `SHOW TABLES`, `SHOW COLUMNS`, `SHOW INDEX`, `DESCRIBE`; ALTER TABLE with several changes, `AFTER x`,
+  `MODIFY`, `CHANGE`, `ADD` and `DROP` of a `KEY` or `INDEX`, `ADD PRIMARY KEY` and `ADD CONSTRAINT` (a phpMyAdmin export).
+  A change SQLite cannot make copies the table once, and cannot be made inside a transaction.
+- An `AUTO_INCREMENT` column that is not the primary key becomes it here, and what was it stays `UNIQUE`: SQLite counts
+  up nothing else. `INSERT INTO t SET a = 1` and `<=>` are understood too.
 - MySQL's common forms are turned into SQLite's: `AUTO_INCREMENT`, `ENGINE=`, `CHARSET`, `COLLATE`, `KEY` and
   `INDEX` lines inside CREATE TABLE (made indexes of their own), `UNIQUE KEY`, `INSERT IGNORE`,
   `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `UNSIGNED`, `COMMENT '...'` (in CREATE and ALTER TABLE),

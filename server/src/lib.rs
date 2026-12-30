@@ -14,6 +14,7 @@ pub mod colshapes;
 pub mod combat;
 pub mod crime;
 pub mod db;
+mod db_mysql;
 pub mod deferral;
 pub mod devtools;
 mod deformation;

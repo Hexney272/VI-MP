@@ -7,7 +7,8 @@
 //!   (`translate`): `AUTO_INCREMENT`, `ENGINE=`, `KEY idx (...)` inside CREATE TABLE, `INSERT IGNORE`,
 //!   `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `current_timestamp()`, `COMMENT '...'` (in CREATE and
 //!   ALTER TABLE), the backslash escapes in strings (`\\`, `\'`, `\n`...); and `NOW()`, `UNIX_TIMESTAMP()`,
-//!   `CURDATE()` and `RAND()` are functions here.
+//!   `CURDATE()` and `RAND()` are functions here. `information_schema`, `SHOW` and MySQL's own ALTER TABLE are in
+//!   db_mysql.rs.
 //!
 //! The queries run on the server's loop, one at a time: SQLite on a local disk answers in microseconds, and
 //! nothing else writes the file (WAL, synchronous NORMAL: a crash of the machine may lose the last moment's writes,
@@ -25,6 +26,7 @@
 //! INSERT), and the other PRAGMAs work. A resource that pastes a player's text into its SQL is open to injection
 //! here as anywhere: parameters (`?`, `@name`) are the answer.
 
+use crate::db_mysql;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
@@ -177,6 +179,7 @@ impl Db {
         )
         .map_err(e)?;
         mysql_functions(&conn).map_err(e)?;
+        db_mysql::install(&conn).map_err(e)?;
         let (scripts, strict) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(true)));
         let mut conn = conn;
         let (sc, st) = (scripts.clone(), strict.clone());
@@ -257,12 +260,35 @@ impl Db {
         let mut last = Outcome::Done { affected: 0, insert_id: 0 };
         let none = Params::default();
         for (s, generated) in &stmts {
-            let out = self.one(s, if *generated || users > 1 { &none } else { params })?;
+            if let Some(changes) = db_mysql::alter(s) {
+                for c in &changes {
+                    self.change(c)?;
+                }
+                continue;
+            }
+            let shown = db_mysql::show(s);
+            let out = self.one(shown.as_ref().unwrap_or(s), if *generated || users > 1 { &none } else { params })?;
             if !generated {
                 last = out;
             }
         }
         Ok(last)
+    }
+
+    /// One change of an ALTER TABLE. What takes several statements of ours is not judged as the resource's own, only the
+    /// table it names.
+    fn change(&self, c: &db_mysql::Change) -> Result<(), String> {
+        let table = match c {
+            db_mysql::Change::Sql(s) => return self.one(s, &Params::default()).map(|_| ()),
+            db_mysql::Change::Column { table, .. } | db_mysql::Change::DropIndex { table, .. } | db_mysql::Change::Line { table, .. } => table,
+        };
+        if self.strict.load(Ordering::Relaxed) && table.eq_ignore_ascii_case(KVP_TABLE) {
+            return Err(DENIED[0].into());
+        }
+        self.scripts.store(false, Ordering::Relaxed);
+        let done = db_mysql::apply(&self.conn, c);
+        self.scripts.store(true, Ordering::Relaxed);
+        done
     }
 
     /// Runs each (sql, params) in one transaction: all of them or none. Err: the first failure, and nothing kept.
@@ -607,7 +633,7 @@ pub fn translate(sql: &str) -> Vec<(String, bool)> {
     out
 }
 
-fn word_at(s: &str, i: usize, w: &str) -> bool {
+pub(crate) fn word_at(s: &str, i: usize, w: &str) -> bool {
     let Some(candidate) = s.get(i..).and_then(|tail| tail.get(..w.len())) else {
         return false;
     };
@@ -618,7 +644,7 @@ fn word_at(s: &str, i: usize, w: &str) -> bool {
             .is_none_or(|c| !(c.is_ascii_alphanumeric() || *c == b'_'))
 }
 
-fn find_word(s: &str, w: &str, from: usize) -> Option<usize> {
+pub(crate) fn find_word(s: &str, w: &str, from: usize) -> Option<usize> {
     (from..s.len()).find(|&i| s.is_char_boundary(i) && word_at(s, i, w))
 }
 
@@ -697,12 +723,13 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
                 }
                 c = replace_words(&c, &["INSERT", "IGNORE"], "INSERT OR IGNORE");
                 c = replace_words(&c, &["ON", "DUPLICATE", "KEY", "UPDATE"], "ON CONFLICT DO UPDATE SET");
+                c = replace_call(&c, "current_timestamp", "CURRENT_TIMESTAMP");
                 c = replace_words(&c, &["ON", "UPDATE", "CURRENT_TIMESTAMP"], "");
                 c = replace_words(&c, &["USING", "BTREE"], "");
                 c = replace_words(&c, &["USING", "HASH"], "");
                 c = replace_words(&c, &["UNSIGNED"], "");
+                c = c.replace("<=>", " IS ");
                 c = replace_words(&c, &["ZEROFILL"], "");
-                c = replace_call(&c, "current_timestamp", "CURRENT_TIMESTAMP");
                 Piece::Code(c)
             }
             q => q,
@@ -734,6 +761,25 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
         }
         i += 1;
     }
+    // VALUES(`a`), its name quoted, is in three pieces: one, for the next step.
+    let mut i = 1;
+    while i + 1 < p.len() {
+        let whole = match (&p[i - 1], &p[i], &p[i + 1]) {
+            (Piece::Code(a), Piece::Quoted { sql, quote: '`' }, Piece::Code(b)) if b.trim_start().starts_with(')') => a
+                .trim_end()
+                .strip_suffix('(')
+                .map(str::trim_end)
+                .and_then(|h| h.len().checked_sub(6).filter(|&k| h.is_char_boundary(k) && word_at(h, k, "VALUES")).map(|_| format!("{h}({sql}{b}"))),
+            _ => None,
+        };
+        match whole {
+            Some(w) => {
+                p[i - 1] = Piece::Code(w);
+                p.drain(i..=i + 1);
+            }
+            None => i += 1,
+        }
+    }
     // ON CONFLICT DO UPDATE SET a = VALUES(a): VALUES(x) is excluded.x after it.
     let mut after_conflict = false;
     for x in p.iter_mut() {
@@ -750,6 +796,9 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
         }
     }
     let mut sql = join(&p);
+    if let Some(s) = db_mysql::insert_set(&sql) {
+        sql = s;
+    }
     let mut extra = Vec::new();
     // CREATE TABLE: its columns and keys.
     let up = sql.to_ascii_uppercase();
@@ -759,6 +808,7 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
             let table = table_name(&sql[..open]);
             let body = &sql[open + 1..close];
             let mut items = Vec::new();
+            let mut auto = None;
             for item in split_top(body) {
                 let t = item.trim();
                 let tu = t.to_ascii_uppercase();
@@ -784,7 +834,13 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
                     items.push(strip_prefix_lengths(t));
                     continue;
                 }
+                if find_word(t, "AUTO_INCREMENT", 0).is_some() {
+                    auto = db_mysql::name(t).map(|n| n.0);
+                }
                 items.push(column(t));
+            }
+            if let Some(col) = auto {
+                db_mysql::counts_up(&mut items, &col);
             }
             sql = format!("{}({}){}", &sql[..open], items.join(",\n  "), &sql[close + 1..]);
         }
@@ -865,7 +921,7 @@ fn values_to_excluded(code: &str) -> String {
 }
 
 /// The index of the `)` that closes the `(` at `open` (outside quotes: this runs on code with quotes kept).
-fn matching(s: &str, open: usize) -> Option<usize> {
+pub(crate) fn matching(s: &str, open: usize) -> Option<usize> {
     let mut depth = 0;
     let mut quote: Option<char> = None;
     for (i, c) in s.char_indices().skip_while(|(i, _)| *i < open) {
@@ -891,7 +947,7 @@ fn matching(s: &str, open: usize) -> Option<usize> {
 }
 
 /// The items of a CREATE TABLE's body, split at the commas outside parentheses and quotes.
-fn split_top(body: &str) -> Vec<String> {
+pub(crate) fn split_top(body: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut depth = 0;
@@ -935,7 +991,7 @@ fn table_name(head: &str) -> Option<String> {
 }
 
 /// `(name(50), x)` as `(name, x)`: SQLite indexes whole columns.
-fn strip_prefix_lengths(s: &str) -> String {
+pub(crate) fn strip_prefix_lengths(s: &str) -> String {
     let mut out = String::new();
     let b: Vec<char> = s.chars().collect();
     let mut i = 0;
@@ -958,7 +1014,7 @@ fn strip_prefix_lengths(s: &str) -> String {
 
 /// One column: AUTO_INCREMENT makes it SQLite's INTEGER (the row id: it counts up by itself), enum(...) and set(...)
 /// are TEXT.
-fn column(t: &str) -> String {
+pub(crate) fn column(t: &str) -> String {
     let mut c = t.to_string();
     // enum('a','b') / set(...) as TEXT
     for w in ["enum", "set"] {
@@ -1002,6 +1058,20 @@ mod tests {
 
     fn one(sql: &str) -> String {
         translate(sql).into_iter().map(|s| s.0).collect::<Vec<_>>().join(";\n")
+    }
+
+    #[test]
+    fn what_esx_and_ox_inventory_ask_when_they_start() {
+        let db = Db::open(None).unwrap();
+        let ask = |sql: &str| db.query(sql, &Params::default()).unwrap_or_else(|e| panic!("{e}\n{sql}"));
+        ask("CREATE TABLE `inv` (`name` varchar(10) NOT NULL, `n` INT, `at` timestamp NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(), UNIQUE KEY `name` (`name`))");
+        for n in [1, 2] {
+            ask(&format!("INSERT INTO `inv` (`name`, `n`) VALUES ('a', {n}) ON DUPLICATE KEY UPDATE `n` = VALUES(`n`), `at` = VALUES( `at` )"));
+        }
+        ask("INSERT INTO `inv` (`name`, `n`) SELECT 'b', 3 FROM (SELECT COUNT(*) AS m FROM `inv` WHERE `name` <=> 'b') AS x WHERE x.m = 0");
+        let Outcome::Rows(r) = ask("SELECT name, n FROM inv WHERE n <=> NULL OR n > 1 ORDER BY name") else { panic!() };
+        assert_eq!(r.iter().map(|r| r[1].1.clone()).collect::<Vec<_>>(), [Cell::Int(2), Cell::Int(3)]);
+        assert_eq!(one("SELECT 'VALUES(`a`) <=>'"), "SELECT 'VALUES(`a`) <=>'");
     }
 
     #[test]
