@@ -457,6 +457,20 @@ function VimpDbQuery(sql, params) end
 ---@return string|nil #Error message when ok is false.
 function VimpDbTransaction(queries, sharedParams) end
 
+--- Tells whether a server script holds a door of the map locked or unlocked.
+---@param door integer|string #The door's number, as for VimpSetDoorLocked.
+---@param bucket integer #Routing bucket (default 0).
+---@return boolean|nil #nil: no script holds it, it is as the map has it.
+function VimpIsDoorLocked(door, bucket) end
+
+--- Locks or unlocks a door of the map for everyone in a routing bucket, now and later.
+--- Stays so until it is changed or the server stops. Older clients are not told.
+---@param door integer|string #The door's number from the client's VimpBuildingDoor(entity), or its text in hex.
+---@param locked boolean|nil #true locked, false not locked, nil as the map has it.
+---@param bucket integer #Routing bucket (default 0).
+---@return boolean #False for a number that is none, or when 4096 doors are held already.
+function VimpSetDoorLocked(door, locked, bucket) end
+
 --- Checks whether the most recent local server event was canceled.
 --- Server-only. Call immediately after TriggerEvent().
 ---@return boolean #True if any handler called CancelEvent() during the last TriggerEvent.

@@ -403,6 +403,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 86 | HELLO_TRAINS | (none) | Both ways, after WELCOME. Client: I tell where my game's trains are and put them where I am told. Server: I pass TRAINS on. Answered only with `vimp_worldsync` on, as HELLO_NPCS; with no answer the game runs no trains, unless it has a traffic of its own (`vimp_traffic_dense`); an older client gets none. |
 | 87 | TRAINS | u32 when (server's clock, ms), u8 how many (at most 8), then for each: u8 slot, u64 the first car's model, u8 cars, 3 f32 its position, f32 heading (radians), f32 speed the way it faces (m/s) | Client to a server that answered HELLO_TRAINS, 4 times a second (once a second with no train), also with no other player in sight: followers can be further than the players it is shown. The server passes it on, with u16 the sender's id before it, to the players who follow the sender: each follows the lowest id of those in its routing bucket who said HELLO_TRAINS and are within 1500 m of it (1700 m to stop), so the lowest id near has its trains shown and follows nobody. More than 8 a second from one player are dropped. A game that follows moves its own trains there (client/trains.h); one not heard for 3 s is no longer followed |
 | 88 | DOOR | u64 the door's id, f32 x, y, z, u8 1 at rest / 0 moving, f32 how far open (-1 to 1, 0 shut), as the game reads it: the sign is the side it swings to, the same for everyone. The game opens a door away from its own player, so a receiver turns the number it orders over by the side of the door its player is on | Both ways, between sides that both said `OBJECTS_DOORS` in HELLO_OBJECTS: a door of the map that a player moved. Empty, from the server: shut them all. See [Doors of the map](#doors-of-the-map). |
+| 89 | DOOR_LOCK | for each door, at most 100: u64 the door's id, u8 0 as the map has it / 1 locked / 2 not locked | Server to client, between sides that both said `OBJECTS_DOOR_LOCKS` in HELLO_OBJECTS: a server script holds these doors locked or unlocked (`VimpSetDoorLocked`). Empty: none is held any more; those of the new routing bucket follow. See [Doors of the map](#doors-of-the-map). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -606,8 +607,15 @@ A client looks at the doors within 25 m. One that swings by 0.05 or more is told
 moved it: within 3 m on foot or 10 m at the wheel, with no other player nearer; or the last who moved it, while it falls
 shut behind them. It is told at most every 150 ms while it moves, and once more when it has stood for 0.7 s. The others
 swing theirs as far (`SET_DOOR_OPEN_RATIO`, `CLOSE_DOOR`), and again when the game makes the door anew. One that is
-locked in a game stays shut there: whether a door is locked is not shared, each game's scripts say so
-(`VimpBuildingDoor`).
+locked in a game stays shut there.
+
+Whether a door is locked is each game's own scripts' word, unless a server script holds it locked or unlocked for a
+routing bucket (`VimpSetDoorLocked`). The server then sends DOOR_LOCK to the players of that bucket who said
+`OBJECTS_DOOR_LOCKS` (8) in HELLO_OBJECTS, and all it holds to who joins or comes into the bucket (who is first sent an
+empty one). Their games ask for the lock when the door is within 25 m and not so already (`REQUEST_SET_DOOR_FLAGS`, after
+`CLOSE_DOOR` for a locked one), again each second until it is, and give it back (`CLEAR_DOOR_FLAGS_REQUEST`) once it is
+left to the map. A player who says that a locked door is open is told that it is shut, and nobody else hears of it. At
+most 4096 doors are held. No client message sets a lock.
 
 The server takes 20 messages a second from one player (burst 100), for doors no farther than 60 m from them. While one
 player moves a door, and for 1.5 s after their last word, another who says something of it is told how it is instead. A

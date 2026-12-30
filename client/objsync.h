@@ -63,7 +63,7 @@ inline void reset() {
 
 inline void hello() {
     reset();
-    sendBlob(KIND_HELLO_OBJECTS, {static_cast<uint8_t>(OBJECTS_TRUE_BROKEN | moved::OBJECTS_MOVES | doors::OBJECTS_DOORS)});  // movedsync.h, doorsync.h
+    sendBlob(KIND_HELLO_OBJECTS, {static_cast<uint8_t>(OBJECTS_TRUE_BROKEN | moved::OBJECTS_MOVES | doors::OBJECTS_DOORS | doors::OBJECTS_DOOR_LOCKS)});  // movedsync.h, doorsync.h
 }
 
 inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {

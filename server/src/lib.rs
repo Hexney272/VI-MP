@@ -587,6 +587,8 @@ struct Player {
     objects_moves: bool,
     /// ... and `OBJECTS_DOORS`: it is sent KIND_DOOR.
     objects_doors: bool,
+    /// ... and `OBJECTS_DOOR_LOCKS`: it is sent KIND_DOOR_LOCK.
+    objects_door_locks: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
     trains: trains::TrainSync,
@@ -2057,10 +2059,14 @@ impl Core {
             e.bucket = bucket;
         }
         p.replay_plates(id, &self.entities);
-        let doors = p.objects_doors;
+        let (doors, locks) = (p.objects_doors, p.objects_door_locks);
         if p.objects_moves {
             self.blob_to(id, blob::KIND_OBJ_MOVED, &[]);
             self.show_moved(id);
+        }
+        if locks {
+            self.blob_to(id, blob::KIND_DOOR_LOCK, &[]);
+            self.show_door_locks(id);
         }
         if doors {
             self.blob_to(id, blob::KIND_DOOR, &[]);
@@ -2107,6 +2113,31 @@ impl Core {
         for d in self.doors.of(p.bucket) {
             self.blob_to(id, blob::KIND_DOOR, &blob::door(&d));
         }
+    }
+
+    /// The doors scripts hold locked or unlocked in player `id`'s routing bucket.
+    fn show_door_locks(&mut self, id: u16) {
+        let Some(p) = self.players.get(&id).filter(|p| p.objects_door_locks) else { return };
+        for some in self.doors.locks.of(p.bucket).chunks(blob::DOOR_LOCKS_MAX) {
+            self.blob_to(id, blob::KIND_DOOR_LOCK, &blob::door_locks(some));
+        }
+    }
+
+    /// VimpSetDoorLocked: a door of the map is locked, unlocked or (None) left to the map, for everyone in `bucket`, now
+    /// and later. False: no such door, or too many are held.
+    pub fn set_door_locked(&mut self, bucket: i32, door: u64, locked: Option<bool>) -> bool {
+        if self.doors.locks.get(bucket, door) == locked && door != 0 {
+            return true;
+        }
+        if !self.doors.lock(bucket, door, locked) {
+            return false;
+        }
+        let wire = blob::door_locks(&[(door, locked)]);
+        let to: Vec<u16> = self.players.iter().filter(|(_, p)| p.objects_door_locks && p.bucket == bucket).map(|(&i, _)| i).collect();
+        for i in to {
+            self.blob_to(i, blob::KIND_DOOR_LOCK, &wire);
+        }
+        true
     }
 
     /// `id` says how a door of the map it moves stands (`doors`).
@@ -2988,6 +3019,7 @@ impl Core {
                 objects_true: false,
                 objects_moves: false,
                 objects_doors: false,
+                objects_door_locks: false,
                 watches: None,
                 traffic: false,
                 crime: false,
@@ -3504,12 +3536,14 @@ impl Core {
                         p.objects_true = body.first().is_some_and(|f| f & blob::OBJECTS_TRUE_BROKEN != 0);
                         p.objects_moves = body.first().is_some_and(|f| f & blob::OBJECTS_MOVES != 0);
                         p.objects_doors = body.first().is_some_and(|f| f & blob::OBJECTS_DOORS != 0);
+                        p.objects_door_locks = body.first().is_some_and(|f| f & blob::OBJECTS_DOOR_LOCKS != 0);
                         if !p.objects_true {
                             let who = format!("{} (id {id})", p.name);
                             self.log.push(format!("objects: {who} runs an older game, which reports objects that are not broken: it is shown broken objects, its own reports are ignored"));
                         }
-                        self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[blob::OBJECTS_MOVES | blob::OBJECTS_DOORS]);
+                        self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[blob::OBJECTS_MOVES | blob::OBJECTS_DOORS | blob::OBJECTS_DOOR_LOCKS]);
                         self.show_moved(id);
+                        self.show_door_locks(id);
                         self.show_doors(id);
                         let all: Vec<_> = self.world_objects.all().copied().collect();
                         for rec in all {

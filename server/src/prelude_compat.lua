@@ -386,6 +386,15 @@ if IS_SERVER then
 	function GetPlayerRoutingBucket(player)
 		return host.player_routing_bucket(tonumber(player) or 0)
 	end
+	-- A door of the map for everyone in a routing bucket (0 by default), now and later: true locked, false not locked, nil
+	-- as the map has it. `door` is what the client's VimpBuildingDoor(entity) gives, or its text in hex.
+	function VimpSetDoorLocked(door, locked, bucket)
+		if locked ~= nil then locked = locked and true or false end
+		return host.set_door_locked(door, locked, tonumber(bucket) or 0)
+	end
+	function VimpIsDoorLocked(door, bucket)
+		return host.door_locked(door, tonumber(bucket) or 0)
+	end
 	function SetEntityRoutingBucket(net, bucket)
 		host.set_entity_bucket(tonumber(net) or 0, tonumber(bucket) or 0)
 	end

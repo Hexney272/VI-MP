@@ -695,6 +695,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
                     }
                 }
+                Out::DoorLock { bucket, door, locked } => {
+                    if !core.set_door_locked(bucket, door, locked) {
+                        log(&format!("VimpSetDoorLocked: door 0x{door:016X} refused (at most {} are held)", vimp_server::doors::MAX_LOCKS));
+                    }
+                }
                 Out::EntityBucket { net, bucket } => {
                     if !core.set_entity_routing_bucket(net, bucket) {
                         log(&format!("SetEntityRoutingBucket: no entity {net}"));

@@ -13,5 +13,9 @@ bool door_here(std::uint64_t door);            // its object is in the world now
 bool door_locked(std::uint64_t door);
 float door_ratio(std::uint64_t door);          // -1 to 1, 0 shut; 0 for one the game does not have
 void door_move(std::uint64_t door, float ratio);  // swings there; the game refuses it on a locked one
+// The lock, asked as VimpBuildingDoor asks it (scripts.cpp, #420). Locking one shuts it first.
+void door_lock(std::uint64_t door);
+void door_unlock(std::uint64_t door);
+void door_lock_clear(std::uint64_t door);      // takes back what the two above asked
 
 } // namespace vimp::gamehost

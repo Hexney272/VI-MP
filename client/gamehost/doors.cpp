@@ -44,5 +44,33 @@ void door_move(std::uint64_t door, float ratio) {
     move.push(1);
     move.finish();
 }
+namespace {
+void request_flags(std::uint64_t door, std::uint32_t mask, std::uint32_t value) {
+    detail::ScriptCells request(0x395269F19E3F424Eull);  // REQUEST_SET_DOOR_FLAGS
+    request.push(door);
+    request.push(0);
+    request.push(mask);
+    request.push(value);
+    request.push(0u);
+    request.finish();
+}
+}
+void door_lock(std::uint64_t door) {
+    detail::ScriptCells close(0xA1F27C0D57E673AAull);  // CLOSE_DOOR
+    close.push(door);
+    close.push(1);
+    close.push(0);
+    close.finish();
+    request_flags(door, 0x00000001u, 0x00000001u);  // LOCKED (bit 0)
+}
+void door_unlock(std::uint64_t door) { request_flags(door, 0x00280001u, 0u); }  // LOCKED, bit 19, FORCE_LOCKED (bit 21)
+void door_lock_clear(std::uint64_t door) {
+    for (int scripted = 0; scripted < 2; ++scripted) {
+        detail::ScriptCells clear(0xADC134C21B0AB75Dull);  // CLEAR_DOOR_FLAGS_REQUEST
+        clear.push(door);
+        clear.push(scripted);
+        clear.finish();
+    }
+}
 
 } // namespace vimp::gamehost

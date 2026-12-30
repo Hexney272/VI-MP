@@ -7,12 +7,15 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 namespace doors {
 
 constexpr uint8_t KIND_DOOR = 88;
 constexpr uint8_t OBJECTS_DOORS = 4;  // in HELLO_OBJECTS, both ways: DOOR is known
+constexpr uint8_t KIND_DOOR_LOCK = 89;
+constexpr uint8_t OBJECTS_DOOR_LOCKS = 8;  // likewise: DOOR_LOCK is known
 constexpr uint8_t AT_REST = 1;
 constexpr size_t kBody = 25;
 constexpr float kShut = 0.02f;  // no farther open than this: shut
@@ -141,6 +144,71 @@ private:
     Say say(float r, Say what, uint64_t now) {
         said = r, saidAt = now;
         return what;
+    }
+};
+
+// What the server's scripts say of a door's lock (DOOR_LOCK), whatever the game's own scripts do with it.
+enum class Lock : uint8_t { AsMap = 0, Locked = 1, Unlocked = 2 };
+
+struct Locks {
+    static constexpr size_t kMost = 4096, kEach = 9, kMostInOne = 100;  // as the server
+    static constexpr uint32_t kAgainMs = 1000;
+    struct Want {
+        Lock lock = Lock::AsMap;
+        bool given = false;  // the game was asked for something: to be taken back when it is left to the map
+        uint64_t askedAt = 0;
+    };
+    std::unordered_map<uint64_t, Want> all;
+
+    // False: a body that is not whole, of which nothing is taken.
+    bool heard(const std::vector<uint8_t>& b) {
+        if (b.size() % kEach || b.size() > kEach * kMostInOne) return false;
+        if (b.empty()) toMap();
+        for (size_t i = 0; i < b.size(); i += kEach) {
+            uint64_t id;
+            std::memcpy(&id, b.data() + i, 8);
+            if (!id || b[i + 8] > 2) continue;
+            set(id, static_cast<Lock>(b[i + 8]));
+        }
+        return true;
+    }
+    // None is held any more; a door we asked the game something of is given back when we are near it.
+    void toMap() {
+        for (auto it = all.begin(); it != all.end();) {
+            it->second.lock = Lock::AsMap, it->second.askedAt = 0;
+            it = it->second.given ? std::next(it) : all.erase(it);
+        }
+    }
+    Lock of(uint64_t id) const {
+        const auto it = all.find(id);
+        return it == all.end() ? Lock::AsMap : it->second.lock;
+    }
+    // For a door that is in the world now: true, `out` is what to ask the game for. Again each second while it does not
+    // come, and whenever the game or one of its scripts has changed it since.
+    bool ask(uint64_t id, bool lockedHere, uint64_t now, Lock& out) {
+        const auto it = all.find(id);
+        if (it == all.end()) return false;
+        Want& w = it->second;
+        out = w.lock;
+        if (w.lock == Lock::AsMap) {
+            const bool given = w.given;
+            all.erase(it);
+            return given;
+        }
+        if (lockedHere == (w.lock == Lock::Locked) || (w.askedAt && now - w.askedAt < kAgainMs)) return false;
+        w.given = true, w.askedAt = now;
+        return true;
+    }
+
+private:
+    void set(uint64_t id, Lock lock) {
+        auto it = all.find(id);
+        if (it == all.end()) {
+            if (lock == Lock::AsMap || all.size() >= kMost) return;
+            it = all.emplace(id, Want{}).first;
+        }
+        it->second.lock = lock, it->second.askedAt = 0;
+        if (lock == Lock::AsMap && !it->second.given) all.erase(it);
     }
 };
 

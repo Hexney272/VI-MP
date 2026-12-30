@@ -1630,6 +1630,39 @@
       "example": "local bucket = GetPlayerRoutingBucket(source)"
     },
     {
+      "name": "VimpSetDoorLocked",
+      "category": "World",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "door", "type": "integer|string", "desc": "The door's number from the client's VimpBuildingDoor(entity), or its text in hex."},
+        {"name": "locked", "type": "boolean|nil", "desc": "true locked, false not locked, nil as the map has it."},
+        {"name": "bucket", "type": "integer", "desc": "Routing bucket (default 0)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for a number that is none, or when 4096 doors are held already."}
+      ],
+      "summary": "Locks or unlocks a door of the map for everyone in a routing bucket, now and later.",
+      "notes": "Stays so until it is changed or the server stops. Older clients are not told.",
+      "example": "VimpSetDoorLocked(doorId, true)"
+    },
+    {
+      "name": "VimpIsDoorLocked",
+      "category": "World",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "door", "type": "integer|string", "desc": "The door's number, as for VimpSetDoorLocked."},
+        {"name": "bucket", "type": "integer", "desc": "Routing bucket (default 0)."}
+      ],
+      "returns": [
+        {"name": "locked", "type": "boolean|nil", "desc": "nil: no script holds it, it is as the map has it."}
+      ],
+      "summary": "Tells whether a server script holds a door of the map locked or unlocked.",
+      "notes": "",
+      "example": "if VimpIsDoorLocked(doorId) then print('locked') end"
+    },
+    {
       "name": "SetEntityRoutingBucket",
       "category": "Routing",
       "side": "server",

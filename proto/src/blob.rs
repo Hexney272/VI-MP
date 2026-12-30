@@ -369,6 +369,8 @@ pub const OBJECTS_TRUE_BROKEN: u8 = 1 << 0;
 pub const OBJECTS_MOVES: u8 = 1 << 1;
 /// `HELLO_OBJECTS`, both ways: it knows KIND_DOOR.
 pub const OBJECTS_DOORS: u8 = 1 << 2;
+/// `HELLO_OBJECTS`, both ways: it knows KIND_DOOR_LOCK.
+pub const OBJECTS_DOOR_LOCKS: u8 = 1 << 3;
 
 /// Encodes `KIND_OBJ_STATE`: `u32 model`, `f32 x, y, z`, `u8 state`, `u8 frag_idx`, `u16 flags`.
 pub fn obj_state(model: u32, pos: [f32; 3], state: u8, frag_idx: u8, flags: u16) -> Vec<u8> {
@@ -598,9 +600,63 @@ pub fn read_door(b: &[u8]) -> Option<Door> {
     (d.id != 0 && d.pos.iter().all(|c| c.is_finite()) && d.ratio.abs() <= 1.0).then_some(d)
 }
 
+/// W7, server to client (`door_locks`), only between sides that both said OBJECTS_DOOR_LOCKS: these doors of the map are
+/// locked or not, whatever the game's own scripts say. Empty: none is any more (the player changed routing bucket); those
+/// of the new one follow.
+pub const KIND_DOOR_LOCK: u8 = 89;
+/// Doors in one KIND_DOOR_LOCK, at most.
+pub const DOOR_LOCKS_MAX: usize = 100;
+
+/// KIND_DOOR_LOCK: for each door `u64 id`, `u8` 0 as the map has it, 1 locked, 2 not locked.
+pub fn door_locks(doors: &[(u64, Option<bool>)]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(9 * doors.len());
+    for (id, locked) in doors.iter().take(DOOR_LOCKS_MAX) {
+        v.extend_from_slice(&id.to_le_bytes());
+        v.push(match locked {
+            None => 0,
+            Some(true) => 1,
+            Some(false) => 2,
+        });
+    }
+    v
+}
+
+/// None for a body that is not whole. A door of 0 or in a state not known (a later version's) is left out.
+pub fn read_door_locks(b: &[u8]) -> Option<Vec<(u64, Option<bool>)>> {
+    if b.len() % 9 != 0 || b.len() > 9 * DOOR_LOCKS_MAX {
+        return None;
+    }
+    let one = |c: &[u8]| {
+        let id = u64::from_le_bytes(c[..8].try_into().ok()?);
+        let locked = match c[8] {
+            0 => None,
+            1 => Some(true),
+            2 => Some(false),
+            _ => return None,
+        };
+        (id != 0).then_some((id, locked))
+    };
+    Some(b.chunks_exact(9).filter_map(one).collect())
+}
+
 #[cfg(test)]
 mod door_tests {
     use super::*;
+
+    /// The bytes client/doors_test.cpp checks too.
+    #[test]
+    fn door_lock_bytes() {
+        let l = [(0x0102_0304_0506_0708, Some(true)), (9, Some(false)), (10, None)];
+        let b = door_locks(&l);
+        assert_eq!(b[..10], [8, 7, 6, 5, 4, 3, 2, 1, 1, 9]);
+        assert_eq!((b.len(), b[17], b[26]), (27, 2, 0));
+        assert_eq!(read_door_locks(&b), Some(l.to_vec()));
+        assert_eq!(read_door_locks(&b[..26]), None);
+        assert_eq!(read_door_locks(&[]), Some(vec![]));
+        assert_eq!(read_door_locks(&[1, 0, 0, 0, 0, 0, 0, 0, 7]), Some(vec![]), "a state of a later version");
+        assert_eq!(read_door_locks(&door_locks(&[(0, None)])), Some(vec![]));
+        assert_eq!(door_locks(&vec![(1, None); 200]).len(), 9 * DOOR_LOCKS_MAX);
+    }
 
     /// The bytes client/doors_test.cpp checks too.
     #[test]

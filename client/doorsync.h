@@ -1,8 +1,10 @@
 // The doors players open and shut (W7): doors.h has the message and the rules. Ours: the doors within 25 m are looked at
 // 5 times a second, 10 while one moves; one that moves by our doing is told until it stands. Theirs: the same door here
 // swings as far, and again when the game makes it anew. One that is locked here stays shut: the game refuses to move it.
+// Locks: a door the server's scripts hold locked or unlocked (VimpSetDoorLocked) is asked to be so here, when it is within
+// 25 m and is not; one they let go of is left to the game again.
 // Included by vimp.cpp after movedsync.h. Log: "doors:" lines.
-// Not shared: whether a door is locked (each game's scripts say so), and what the game's own people open.
+// Not shared: a lock the server's scripts say nothing of (each game's scripts set theirs), and what the game's own people open.
 #pragma once
 #include "doors.h"
 
@@ -32,6 +34,8 @@ struct Rec {
 };
 struct State {
     bool active = false, broken = false;
+    Locks locks;
+    uint32_t lockAsks = 0;
     std::unordered_map<uintptr_t, Seen> seen;
     std::unordered_map<uint64_t, Known> doors;
     std::unordered_map<uint64_t, Swing> swings;  // which way each door near us opens
@@ -69,6 +73,15 @@ bool move(uint64_t id, float ratio) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+bool ask(uint64_t id, Lock what) {
+    __try {
+        if (what == Lock::Locked) gh::door_lock(id);
+        else if (what == Lock::Unlocked) gh::door_unlock(id);
+        else gh::door_lock_clear(id);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 Rec& recOf(const Msg& m) {
     for (Rec& r : g.recs)
         if (r.m.id == m.id) return r;
@@ -79,6 +92,7 @@ Rec& recOf(const Msg& m) {
 
 void reset() {
     g.active = false;
+    g.locks.toMap();
     g.recs.clear();
     g.doors.clear();
 }
@@ -90,6 +104,10 @@ void answered(const std::vector<uint8_t>& b) {
 }
 
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
+    if (kind == KIND_DOOR_LOCK) {
+        if (g.locks.heard(b)) g.lookAt = 0;  // seen to at once
+        return true;
+    }
     if (kind != KIND_DOOR) return false;
     if (g.broken) return true;
     if (b.empty()) {  // another world (routing bucket): all of them shut again; the new one's open doors follow
@@ -179,6 +197,15 @@ void look(Ped me, uint64_t now) {
         if (!here) continue;
         Known& n = g.doors.try_emplace(id, Known{Track(ratio), 0}).first->second;
         n.look = g.looks;
+        Lock what;
+        if (g.locks.ask(id, locked, now, what)) {
+            if (!ask(id, what)) return fault("locking a door");
+            // One that stood open swings shut now, which is not our doing. One unlocked is ours to open at once.
+            if (what == Lock::Locked && std::fabs(ratio) >= kShut) n.t.theirs(k, true, now), n.want = 0;
+            if (++g.lockAsks <= 40)
+                logf("doors: %016llX at %.1f %.1f %.1f: the server has it %s; it was %slocked here", (unsigned long long)id, at[0], at[1], at[2],
+                     what == Lock::Locked ? "locked" : what == Lock::Unlocked ? "unlocked" : "as the map", locked ? "" : "not ");
+        }
         if (std::fabs(ratio) < 0.05f && !g.swings[id].known) {
             const Vector3 o = ENTITY::GET_ENTITY_COORDS(f->second.ref, FALSE);
             const float stands[3] = {o.x, o.y, o.z};
@@ -224,9 +251,10 @@ void step(Ped me, uint64_t now) {
     }
     if (now - g.sumAt < 60000) return;
     g.sumAt = now;
-    if (g.told + g.got == g.said) return;
-    g.said = g.told + g.got;
-    logf("doors: %u told, %u heard, %u shown, %u locked here; %zu kept, %zu near", g.told, g.got, g.shown, g.locked, g.recs.size(), g.doors.size());
+    if (g.told + g.got + g.lockAsks == g.said) return;
+    g.said = g.told + g.got + g.lockAsks;
+    logf("doors: %u told, %u heard, %u shown, %u locked here; %zu kept, %zu near; %zu held by the server's scripts, %u asked of the game", g.told,
+         g.got, g.shown, g.locked, g.recs.size(), g.doors.size(), g.locks.all.size(), g.lockAsks);
 }
 
 }  // namespace doorsync

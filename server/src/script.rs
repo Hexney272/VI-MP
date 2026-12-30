@@ -168,6 +168,8 @@ pub enum Out {
     EntityCullingRadius { net: u16, metres: f32 },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
+    /// VimpSetDoorLocked: a door of the map, in a routing bucket; None leaves it to the map.
+    DoorLock { bucket: i32, door: u64, locked: Option<bool> },
     /// VimpSpectate: player `id` watches `target` (0: no one).
     Spectate { id: u16, target: u16 },
     /// VimpAllowTeleport.
@@ -321,6 +323,8 @@ struct Host {
     cancel: Vec<bool>,
     was_canceled: bool,
     entities: entities::ScriptEntities,
+    /// What VimpSetDoorLocked said, for VimpIsDoorLocked; the core has the same (`doors::Doors`).
+    door_locks: crate::doors::Locks,
     colshapes: Colshapes,
     /// resource -> the time its Lua took (resmon), and when the second being counted began.
     usage: HashMap<String, Usage>,
@@ -1321,6 +1325,39 @@ impl Runtime {
                     h.lock().unwrap().out.push(Out::EntityCullingRadius { net, metres });
                 }
                 Ok(())
+            })?,
+        )?;
+        // The number of a door: an integer, or its text in hex (JavaScript's numbers cannot hold 64 bits).
+        fn door_number(v: &Value) -> Option<u64> {
+            match v {
+                Value::Integer(i) => Some(*i as u64),
+                Value::String(s) => {
+                    let s = s.to_str().ok()?;
+                    let s = s.trim();
+                    u64::from_str_radix(s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")).unwrap_or(s), 16).ok()
+                }
+                _ => None,
+            }
+            .filter(|&id| id != 0)
+        }
+        let h = host.clone();
+        t.set(
+            "set_door_locked",
+            lua.create_function(move |_, (door, locked, bucket): (Value, Option<bool>, i32)| {
+                let Some(door) = door_number(&door) else { return Ok(false) };
+                let mut h = h.lock().unwrap();
+                if !h.door_locks.set(bucket, door, locked) {
+                    return Ok(false);
+                }
+                h.out.push(Out::DoorLock { bucket, door, locked });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "door_locked",
+            lua.create_function(move |_, (door, bucket): (Value, i32)| {
+                Ok(door_number(&door).and_then(|door| h.lock().unwrap().door_locks.get(bucket, door)))
             })?,
         )?;
         let h = host.clone();
@@ -3753,6 +3790,35 @@ mod tests {
         rt.sync_entities(vec![EntityView { net: 7, owner: 7, kind: vimp_proto::ENTITY_PLAYER, stars: 3, ..EntityView::default() }]);
         assert!(rt.command("stars", 0));
         assert_eq!(rt.convar("test_stars").as_deref(), Some("3:0"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_locks_the_doors_of_the_map() {
+        let root = tmp("door-locks");
+        let resource = res(&root, "locks", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('lock', function()
+                    local door = 0xE6914B57C8BFA63C
+                    local said = {
+                        VimpIsDoorLocked(door), VimpSetDoorLocked(door, true), VimpIsDoorLocked('0xE6914B57C8BFA63C'), VimpIsDoorLocked(door, 5),
+                        VimpSetDoorLocked('e6914b57c8bfa63c', false, 5), VimpIsDoorLocked(door, 5), VimpSetDoorLocked(door, nil),
+                        VimpIsDoorLocked(door), VimpSetDoorLocked(0, true), VimpSetDoorLocked('door', true), VimpSetDoorLocked(1.5, true),
+                    }
+                    for i = 1, 11 do said[i] = tostring(said[i]) end
+                    SetConvar('test_locks', table.concat(said, ' '))
+                end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(rt.command("lock", 0));
+        assert_eq!(rt.convar("test_locks").as_deref(), Some("nil true true nil true false true nil false false false"));
+        let door = 0xE691_4B57_C8BF_A63C;
+        let out: Vec<_> = rt.take_out().into_iter().filter(|o| matches!(o, Out::DoorLock { .. })).collect();
+        let lock = |bucket, locked| Out::DoorLock { bucket, door, locked };
+        assert_eq!(out, [lock(0, Some(true)), lock(5, Some(false)), lock(0, None)]);
         let _ = std::fs::remove_dir_all(root);
     }
 

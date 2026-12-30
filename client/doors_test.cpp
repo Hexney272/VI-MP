@@ -96,6 +96,20 @@ int main() {
     w.shut(hinge, 3.14159265f);
     CHECK(w.order(0.8f, front) == 0.8f && w.order(0.8f, behind) == -0.8f);
 
+    Locks l;  // the bytes proto/src/blob.rs checks too
+    Lock what;
+    CHECK(l.heard({8, 7, 6, 5, 4, 3, 2, 1, 1, 9, 0, 0, 0, 0, 0, 0, 0, 2}) && l.all.size() == 2);
+    CHECK(l.of(0x0102030405060708ull) == Lock::Locked && l.of(9) == Lock::Unlocked && l.of(1) == Lock::AsMap);
+    CHECK(!l.heard({9, 0, 0, 0, 0, 0, 0, 0}) && l.heard({9, 0, 0, 0, 0, 0, 0, 0, 7}) && l.of(9) == Lock::Unlocked);
+    CHECK(!l.ask(9, false, 5000, what) && !l.ask(1, true, 5000, what));  // as it should be, and not held
+    CHECK(l.ask(9, true, 5000, what) && what == Lock::Unlocked);
+    CHECK(!l.ask(9, true, 5500, what) && l.ask(9, true, 6000, what));    // again each second until it is
+    CHECK(!l.ask(9, false, 9000, what) && l.ask(9, true, 9100, what));   // a script of the game locked it since
+    CHECK(l.heard({9, 0, 0, 0, 0, 0, 0, 0, 1}) && l.ask(9, false, 9200, what) && what == Lock::Locked);  // at once
+    CHECK(l.heard({}) && l.all.size() == 1);                             // the one never asked of the game is forgotten
+    CHECK(l.ask(9, true, 9300, what) && what == Lock::AsMap && l.all.empty() && !l.ask(9, true, 9400, what));
+    CHECK(l.heard({9, 0, 0, 0, 0, 0, 0, 0, 1}) && l.heard({9, 0, 0, 0, 0, 0, 0, 0, 0}) && l.all.empty());
+
     std::printf("doors_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }
