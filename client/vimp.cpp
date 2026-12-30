@@ -1351,6 +1351,7 @@ struct Remote : anim::CopyFight {
     blend::Offset blend;             // what is left of a late pose's step
     bool localClock = false;                          // the mirror: times are our own nowMs()
     uint64_t lastSeen = 0;
+    uint64_t backAt = 0;  // a pose came after a silence (interp::carPutBackM); 0: never
     bool left = false;
     Ped ped;
     bool spawned = false;
@@ -3441,6 +3442,7 @@ void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t
             rm.nextSpawnTry = now;
         }
         bool fresh = pushSample(rm, t, p, 64);
+        if (interp::cameAfterSilence(rm.lastSeen, now)) rm.backAt = now;
         rm.lastSeen = now;
         if (fresh && rm.samples.back().first == t) newer.add(net);
     }
@@ -5213,9 +5215,10 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     // A new pose that moves the point it follows (it was drawn ahead of its newest pose, and that guess
     // was off) is eased in over errorBlendMs, not followed at once: the pull below would throw the car at it, a lurch
     // each time a pose came. A step past car_snap is not eased: the car is put there, as before (blend.h).
+    const float snapM = interp::carPutBackM(g_cfg.carSnap, rm.backAt, now);
     if (g_cfg.errorBlendMs > 0 && !rm.localClock) {
         float eased[3];
-        blend::step(rm.blend, p.pos, p.vel, now, static_cast<uint32_t>(g_cfg.errorBlendMs), g_cfg.carSnap, eased);
+        blend::step(rm.blend, p.pos, p.vel, now, static_cast<uint32_t>(g_cfg.errorBlendMs), snapM, eased);
         std::memcpy(p.pos, eased, sizeof eased);
     }
     if (rm.passesDue || rm.passing.n) passOthers(id, rm, p, now);
@@ -5272,7 +5275,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     // Carried through the air it is put at its pose every frame already: one that climbs or dives 3 m between two frames
     // was put back instead, taken for one that moves again, and had to be found standing once more.
     const bool carriedInAir = rm.carCarried && !grounded;
-    bool snap = !rm.carPlaced || (!carriedInAir && (errH > g_cfg.carSnap || std::fabs(dz) > 3.0f));
+    bool snap = !rm.carPlaced || (!carriedInAir && (errH > snapM || std::fabs(dz) > 3.0f));
     if (snap) {
         // carSnapLift (standing) and carSnapLiftMoving: keep above local ground without lifting low cars
         // to 0.78 m or hovering standing cars 0.30 m above elevated props.

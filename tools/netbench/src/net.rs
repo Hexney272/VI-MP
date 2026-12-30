@@ -47,6 +47,32 @@ pub fn profile(name: &str) -> Option<Profile> {
     PROFILES.iter().copied().find(|p| p.name == name)
 }
 
+/// The line stands still now and then, both ways at once: what is sent meanwhile is lost, or (`hold`) waits and comes all
+/// at once when it goes again, as behind a busy Wi-Fi or a mobile mast.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spikes {
+    /// The line goes this long between two (ms), a quarter more or less.
+    pub every_ms: u64,
+    pub ms: u64,
+    pub hold: bool,
+}
+
+impl Spikes {
+    /// (from, to) of each until `total`, the first no sooner than `first`.
+    pub fn times(&self, rng: &mut Rng, first: u64, total: u64) -> Vec<(u64, u64)> {
+        let mut out = Vec::new();
+        let mut at = first + rng.next_u64() % (self.every_ms / 4).max(1);
+        while at < total {
+            out.push((at, at + self.ms));
+            at += self.ms + self.every_ms * 3 / 4 + rng.next_u64() % (self.every_ms / 2).max(1);
+        }
+        out
+    }
+}
+
+/// What waited goes on this fast once the line does (kbit/s).
+const DRAIN_KBPS: f64 = 20_000.0;
+
 /// One direction of one client's line.
 #[derive(Debug)]
 pub struct Link {
@@ -56,6 +82,10 @@ pub struct Link {
     busy_until: f64,
     burst_until: u64,
     next_burst: u64,
+    /// When it stands still, whether what is sent then waits, and until when the waiting ones keep it busy.
+    pub still: Vec<(u64, u64)>,
+    pub hold: bool,
+    drained: f64,
     pub sent: u64,
     pub bytes: u64,
     pub lost: u64,
@@ -65,7 +95,7 @@ impl Link {
     pub fn new(p: Profile, up: bool, seed: u64) -> Link {
         let mut rng = Rng::new(seed);
         let next_burst = next_burst(&p, &mut rng, 0);
-        Link { p, cap_kbps: if up { p.up_kbps } else { p.down_kbps }, rng, busy_until: 0.0, burst_until: 0, next_burst, sent: 0, bytes: 0, lost: 0 }
+        Link { p, cap_kbps: if up { p.up_kbps } else { p.down_kbps }, rng, busy_until: 0.0, burst_until: 0, next_burst, still: Vec::new(), hold: false, drained: 0.0, sent: 0, bytes: 0, lost: 0 }
     }
 
     /// When a datagram sent at `now` arrives (none: lost), and how many copies.
@@ -90,6 +120,18 @@ impl Link {
         if now < self.burst_until || self.rng.chance(self.p.loss) {
             self.lost += 1;
             return Vec::new();
+        }
+        if let Some(&(_, to)) = self.still.iter().find(|s| (s.0..s.1).contains(&now)) {
+            if !self.hold {
+                self.lost += 1;
+                return Vec::new();
+            }
+            leave = leave.max(to as f64);
+        }
+        if self.hold && (leave > now as f64 || self.drained > leave) {
+            // In the order sent: no jitter among those that waited.
+            self.drained = self.drained.max(leave) + ((len + OVERHEAD) * 8) as f64 / DRAIN_KBPS;
+            return vec![self.drained.ceil() as u64 + self.p.delay_ms];
         }
         let copies = if self.rng.chance(self.p.duplicate) { 2 } else { 1 };
         (0..copies)

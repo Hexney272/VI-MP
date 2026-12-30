@@ -165,7 +165,7 @@ cargo run --release -p vimp-netbench -- --pings 30,100,200 --players 24 --secs 3
 ```
 
 `--play` keys: `delay_ms`, `delay_max_ms`, `margin_ms`, `pct`, `window` (the adaptive delay), `blend_ms`, `car_lead` (0: a delay
-behind, 1: the present), `predict_ms`, `ahead_ms`, `past_ms` (how far past the newest pose a person is aimed, never past the
+behind, 1: the present), `predict_ms`, `brake_s`, `back_m`, `ahead_ms`, `past_ms` (how far past the newest pose a person is aimed, never past the
 present; the game: 0) and `run_on_ms`. All variants of a run see the same datagrams, so any difference is the playback.
 
 | Column | Meaning |
@@ -227,6 +227,27 @@ only the pair 300 with 300:
 
 **Candidate:** `vimp_car_predict_ms 400`. It changes nothing for a pair under 300 ms. A driver whose game goes quiet is
 carried 100 ms further before the car brakes. No code needed: a server can set it today.
+
+### A line that stands still
+
+`--spikes lose|hold,MS,EVERY_S`: the lines of the last ping stand still for MS, about every EVERY_S seconds, both ways. What
+is sent meanwhile is lost, or held and comes all at once. Counted is only what is seen from then until 2 s after it goes
+again, of those players and by them.
+
+Through a second of nothing a driver mostly drives on. A car's copy, though, braked to a stop within 0.5 s of
+`vimp_car_predict_ms`, and was then pulled back at 12 m/s at most. It now takes 1 s to stop (`interp::kCarBrakeS`), and when
+poses come again after 0.6 s of none a car more than 8 m off (as for a person, not 15) is put at its place at once
+(`interp::carPutBackM`). `--pings 60,60 --players 24 --secs 60 --seeds 4 --spikes lose,MS,12`, cars within 50 m:
+
+| MS | off_p50_m before | now | off_p95_m before | now | wobble_p95 before | now |
+| --- | --- | --- | --- | --- | --- | --- |
+| 600 | 0.07 | 0.06 | 2.47 | 2.01 | 8.47 | 6.64 |
+| 1000 | 0.53 | 0.23 | 8.22 | 5.05 | 14.89 | 11.93 |
+| 2000 | 0.50 | 0.09 | 20.65 | 16.88 | 18.64 | 17.43 |
+
+`hold` is within 7 % of these, but for the median at 2000 (1.05 to 0.37). `--play brake_s=0.5,back_m=15` is the way before; without spikes both measure the
+same. The price: the car of a driver who really stopped, or whose game is gone, rolls 24 m from 30 m/s instead of 16.5.
+Longer stops (1.5 to 3 s) measure a little better still up to 2 s of nothing, and roll as far again.
 
 ### Carrying people past their newest pose
 

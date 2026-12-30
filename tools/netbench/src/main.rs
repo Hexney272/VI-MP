@@ -134,6 +134,17 @@ fn parse_args() -> Result<Opts, String> {
                 o.mix.pings = list.ok().filter(|l| l.iter().all(|p| *p <= 1000)).ok_or("--pings MS,MS,... (round trips, up to 1000)")?;
             }
             "--jitter-pct" => o.mix.jitter_pct = v()?.parse().map_err(|_| "--jitter-pct N")?,
+            "--spikes" => {
+                let s = v()?;
+                let e = || "--spikes lose|hold,MS,EVERY_S".to_string();
+                let p: Vec<&str> = s.split(',').collect();
+                let [how @ ("lose" | "hold"), ms, every] = p[..] else { return Err(e()) };
+                let (ms, every_s): (u64, u64) = (ms.parse().map_err(|_| e())?, every.parse().map_err(|_| e())?);
+                if ms == 0 || ms > 10_000 || !(4..=600).contains(&every_s) {
+                    return Err(e());
+                }
+                o.mix.spikes = Some(net::Spikes { every_ms: every_s * 1000, ms, hold: how == "hold" });
+            }
             "--loss-pct" => o.mix.loss_pct = v()?.parse().map_err(|_| "--loss-pct N")?,
             "--seeds" => o.mix.seeds = v()?.parse().map_err(|_| "--seeds N")?,
             "--play" => o.mix.plays.push(v()?.parse()?),
@@ -874,7 +885,7 @@ fn main() {
                 "vimp-netbench [--synctest SUITE] [--profile lan|good|normal|bad|awful|all] [--players N] [--secs S] [--seed K] \
                  [--delay adaptive|<ms>] [--tick HZ] [--pose-hz HZ] [--fps LO-HI] [--relay instant|tick] [--csv] [--phase0] \
                  [--npcs N] [--traffic N] [--parked N] [--npc-hz HZ] [--churn]\n\
-                 vimp-netbench --pings MS,MS,... [--jitter-pct N] [--loss-pct N] [--play game|KEY=VALUE,...]... [--matrix] [--seeds N]"
+                 vimp-netbench --pings MS,MS,... [--jitter-pct N] [--loss-pct N] [--spikes lose|hold,MS,EVERY_S] [--play game|KEY=VALUE,...]... [--matrix] [--seeds N]"
             );
             std::process::exit(2);
         }

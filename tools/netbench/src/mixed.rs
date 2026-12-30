@@ -18,7 +18,7 @@ use vimp_proto::{blob, spin_wire, tdiff, Pose, Timeline, ENTITY_PLAYER, ENTITY_V
 use vimp_server::{Config, Core};
 
 use super::Opts;
-use crate::net::{Link, Profile, OVERHEAD};
+use crate::net::{Link, Profile, Spikes, OVERHEAD};
 
 /// Everyone in and the clocks, delays and copies settled, before anything is counted (ms).
 const SETTLE_MS: u64 = 10_000;
@@ -26,6 +26,8 @@ const SETTLE_MS: u64 = 10_000;
 const NEAR_M: f32 = 50.0;
 /// A frame that moved a copy this much more or less than its player moved: a step one can see.
 const STEP_M: f32 = 0.10;
+/// With `--spikes`, what counts: from when a line stands still to this long after it goes again (ms).
+const AFTER_MS: u64 = 2000;
 /// The claimed car's local number.
 const CAR: u16 = 1000;
 
@@ -37,6 +39,9 @@ pub struct Mix {
     pub jitter_pct: u64,
     /// Each way, in percent.
     pub loss_pct: f64,
+    /// The lines of the last ping stand still now and then; counted is only what is seen meanwhile and
+    /// in the `AFTER_MS` after, of them and by them.
+    pub spikes: Option<Spikes>,
     pub seeds: u64,
     pub plays: Vec<Play>,
     pub matrix: bool,
@@ -44,7 +49,7 @@ pub struct Mix {
 
 impl Default for Mix {
     fn default() -> Self {
-        Mix { pings: Vec::new(), jitter_pct: 10, loss_pct: 1.0, seeds: 1, plays: Vec::new(), matrix: false }
+        Mix { pings: Vec::new(), jitter_pct: 10, loss_pct: 1.0, spikes: None, seeds: 1, plays: Vec::new(), matrix: false }
     }
 }
 
@@ -58,6 +63,10 @@ pub struct Play {
     margin_ms: f32,
     pct: f32,
     window: usize,
+    /// interp.h kCarBrakeS: a car whose driver has gone quiet comes to a stop in this long.
+    brake_s: f32,
+    /// interp.h kCarBackM: how far off a car is put at its place when its poses come again after a silence (15: as any time).
+    back_m: f32,
     /// error_blend_ms
     blend_ms: f32,
     /// How far from the delayed time (0) to the present (1) a car is aimed. The game: 1.
@@ -81,6 +90,8 @@ impl Default for Play {
             margin_ms: 10.0,
             pct: 0.9,
             window: 60,
+            brake_s: 1.0,
+            back_m: 8.0,
             blend_ms: 200.0,
             car_lead: 1.0,
             predict_ms: 300,
@@ -109,6 +120,8 @@ impl std::str::FromStr for Play {
                 "margin_ms" => p.margin_ms = f,
                 "pct" if f <= 1.0 => p.pct = f,
                 "window" if f >= 5.0 => p.window = f as usize,
+                "brake_s" if f >= 0.1 => p.brake_s = f,
+                "back_m" => p.back_m = f.min(CAR_SNAP_M),
                 "blend_ms" => p.blend_ms = f,
                 "car_lead" if f <= 1.0 => p.car_lead = f,
                 "predict_ms" => p.predict_ms = f as i32,
@@ -214,8 +227,11 @@ fn walk(rng: &mut Rng, ms: u64) -> Vec<At> {
 
 const MAX_TURN_RATE: f32 = 3.0;
 const MAX_TURN: f32 = 1.5;
-const CAR_BRAKE_S: f32 = 0.5;
 const ACCEL_FADE_S: f32 = 0.4;
+
+const CAR_SNAP_M: f32 = 15.0;
+const CAR_QUIET_MS: u64 = 600;
+const CAR_BACK_MS: u64 = 500;
 
 /// `forwardAccel`
 fn forward_accel(older: V2, newer: V2, dt: f32) -> f32 {
@@ -242,7 +258,7 @@ fn accel_way(speed: f32, accel: f32, dt: f32) -> (f32, f32) {
 }
 
 /// `carryOn` (with `turnOn`): a car `dt` seconds past its newest pose.
-fn carry_on(pos: V2, vel: V2, spin: f32, dt: f32, horizon: f32, accel: f32) -> (V2, V2) {
+fn carry_on(pos: V2, vel: V2, spin: f32, dt: f32, horizon: f32, accel: f32, brake: f32) -> (V2, V2) {
     let t = dt.min(horizon);
     let mut rate = if spin.is_finite() && spin.abs() <= MAX_TURN_RATE { spin } else { 0.0 };
     if (rate * t).abs() > MAX_TURN {
@@ -254,10 +270,10 @@ fn carry_on(pos: V2, vel: V2, spin: f32, dt: f32, horizon: f32, accel: f32) -> (
     let mut p = [pos[0] + (vel[0] * s - vel[1] * c) * way, pos[1] + (vel[0] * c + vel[1] * s) * way];
     let mut v = [(vel[0] * a.cos() - vel[1] * a.sin()) * kv, (vel[0] * a.sin() + vel[1] * a.cos()) * kv];
     if dt > horizon {
-        let b = (dt - horizon).min(CAR_BRAKE_S);
+        let b = (dt - horizon).min(brake);
         for k in 0..2 {
-            p[k] += v[k] * (b - b * b / (2.0 * CAR_BRAKE_S));
-            v[k] *= 1.0 - b / CAR_BRAKE_S;
+            p[k] += v[k] * (b - b * b / (2.0 * brake));
+            v[k] *= 1.0 - b / brake;
         }
     }
     (p, v)
@@ -372,6 +388,9 @@ struct Copy {
     delay: Option<f32>,
     target: f32,
     seen: Option<(u32, usize)>,
+    /// When its newest pose came, and when one last came after a silence.
+    came: u64,
+    back: u64,
     blend: Blend,
     /// A car's body and velocity: it is not put at the point it follows but driven there (`driveVehicle`).
     body: Option<(V2, V2)>,
@@ -380,7 +399,7 @@ struct Copy {
 }
 
 /// What a remote's poses say at `t`, with how far past the newest one that is (ms).
-fn car_at(tl: &Timeline, spin: f32, t: u32, predict_ms: i32) -> Option<(V2, V2, i32)> {
+fn car_at(tl: &Timeline, spin: f32, t: u32, play: &Play) -> Option<(V2, V2, i32)> {
     let (newest, last) = tl.nth(tl.len().checked_sub(1)?)?;
     let age = tdiff(t, newest);
     if age < 0 {
@@ -392,7 +411,7 @@ fn car_at(tl: &Timeline, spin: f32, t: u32, predict_ms: i32) -> Option<(V2, V2, 
     let accel = (0..tl.len() - 1).rev().find_map(back).map_or(0.0, |(at, p)| {
         forward_accel([p.vel[0], p.vel[1]], vel, tdiff(newest, at) as f32 / 1000.0)
     });
-    let (p, v) = carry_on([last.pos[0], last.pos[1]], vel, spin, age as f32 / 1000.0, predict_ms as f32 / 1000.0, accel);
+    let (p, v) = carry_on([last.pos[0], last.pos[1]], vel, spin, age as f32 / 1000.0, play.predict_ms as f32 / 1000.0, accel, play.brake_s);
     Some((p, v, age))
 }
 
@@ -420,6 +439,12 @@ impl Copy {
     #[allow(clippy::too_many_arguments)] // one frame's state, called from one place
     fn draw(&mut self, tl: &Timeline, late: &(VecDeque<i32>, usize), spin: f32, car: bool, st: u32, now: u64, dt: f32, play: &Play) -> Option<Drawn> {
         let newest = tl.last_t()?;
+        if self.seen.is_none_or(|s| s.0 != newest) {
+            if now - self.came > CAR_QUIET_MS {
+                self.back = now;
+            }
+            self.came = now;
+        }
         if self.seen != Some((newest, late.1)) {
             self.target = delay_target(&late.0, sender_interval(tl), play);
             self.seen = Some((newest, late.1));
@@ -430,6 +455,8 @@ impl Copy {
         self.delay = Some(d);
         let rt = st.wrapping_sub(d.round() as u32);
         if car {
+            // carPutBackM
+            let snap = if now - self.back < CAR_BACK_MS { play.back_m } else { CAR_SNAP_M };
             // carTime
             let due = rt.wrapping_add((d * play.car_lead).round() as u32);
             let mut t = due;
@@ -440,14 +467,14 @@ impl Copy {
             if tdiff(rt, t) > 0 {
                 t = rt;
             }
-            let (p, v, age) = car_at(tl, spin, t, play.predict_ms)?;
-            let to = self.blend.step(p, v, now, play.blend_ms, 15.0);
+            let (p, v, age) = car_at(tl, spin, t, play)?;
+            let to = self.blend.step(p, v, now, play.blend_ms, snap);
             // driveVehicle: it has moved with the velocity given at the last frame; now it gets the pose's and a pull
-            // towards its place, 12 m/s at most. 15 m off: put there.
+            // towards its place, 12 m/s at most. Too far off: put there.
             let (b, moving) = self.body.unwrap_or((to, v));
             let mut at = [b[0] + moving[0] * dt / 1000.0, b[1] + moving[1] * dt / 1000.0];
             let mut off = [to[0] - at[0], to[1] - at[1]];
-            if self.body.is_none() || len(off) > 15.0 {
+            if self.body.is_none() || len(off) > snap {
                 (at, off) = (to, [0.0; 2]);
             }
             let gap = len(off);
@@ -624,10 +651,15 @@ pub fn run(opts: &Opts, mix: &Mix, seed: u64) -> Report {
             cl.max_dgram = opts.max_dgram;
             // Its own stream of chances, so the way it goes does not depend on the options measured.
             let mut own = Rng::new(seed * 104_729 + i as u64 * 31 + 7);
+            let (mut up, mut down) = (Link::new(line, true, seed * 1000 + i as u64 * 2 + 1), Link::new(line, false, seed * 1000 + i as u64 * 2 + 2));
+            if let Some(s) = mix.spikes.filter(|_| class + 1 == mix.pings.len()) {
+                let still = s.times(&mut Rng::new(seed * 15_485_863 + i as u64), SETTLE_MS, total);
+                (up.still, up.hold, down.still, down.hold) = (still.clone(), s.hold, still, s.hold);
+            }
             Player {
                 cl,
-                up: Link::new(line, true, seed * 1000 + i as u64 * 2 + 1),
-                down: Link::new(line, false, seed * 1000 + i as u64 * 2 + 2),
+                up,
+                down,
                 car,
                 way: if car { drive(&mut own, total + 1) } else { walk(&mut own, total + 1) },
                 skew: 1_000_000 * (i as u64 + 1) + 37,
@@ -780,13 +812,14 @@ fn draw(pl: &mut [Player], i: usize, who: &BTreeMap<u16, (usize, bool)>, mix: &M
         let truth = pl[w].way[now as usize].pos;
         let me = pl[i].way[now as usize].pos;
         let near = len([truth[0] - me[0], truth[1] - me[1]]) <= NEAR_M;
+        let counts = mix.spikes.is_none() || [i, w].iter().any(|&k| pl[k].up.still.iter().any(|s| (s.0..s.1 + AFTER_MS).contains(&now)));
         for (v, (copy, play)) in copies.iter_mut().zip(&mix.plays).enumerate() {
             let Some(d) = copy.draw(&r.timeline, late, spin, car, st, now, dt, play) else { continue };
             // Where its player was at the time due: a copy that is late but moves as they did does not wobble.
             let shown = pl[w].way[(d.due as usize).min(now as usize)].pos;
             let last = copy.last.replace((d.at, shown));
             let Some((was, was_shown)) = last else { continue };
-            if !measuring || now < *born + 1000 || dt <= 0.0 {
+            if !measuring || now < *born + 1000 || dt <= 0.0 || !counts {
                 continue;
             }
             let c = cells.entry((v, car, near, w % mix.pings.len(), i % mix.pings.len())).or_insert_with(Cell::new);
@@ -953,6 +986,18 @@ mod tests {
     }
 
     #[test]
+    fn after_a_spike_a_car_is_nearer_its_driver_than_with_a_short_stop_and_a_long_pull() {
+        for hold in [false, true] {
+            let spikes = Some(Spikes { every_ms: 6000, ms: 1000, hold });
+            let r = run(&Opts { players: 12, secs: 20, ..Opts::default() }, &Mix { spikes, ..mix(&[60, 60], &["game", "brake_s=0.5,back_m=15"]) }, 1);
+            // Only the last ping's lines stand still, and only what is seen around that counts.
+            assert_eq!(pair(&r, 0, true, 0, 0).off.n, 0);
+            let (now, before) = (pair(&r, 0, true, 1, 0), pair(&r, 1, true, 1, 0));
+            assert!(now.off.n > 1000 && now.off.pct(0.95) < 0.8 * before.off.pct(0.95), "{} {}", now.off.pct(0.95), before.off.pct(0.95));
+        }
+    }
+
+    #[test]
     fn the_same_seed_gives_the_same_mixed_run() {
         let go = || run(&opts(6), &mix(&[30, 200], &["game"]), 3);
         let (a, b) = (go(), go());
@@ -963,11 +1008,11 @@ mod tests {
     /// client/interp.h's carryOn: a steady bend is an arc, and past the horizon it brakes to a stop.
     #[test]
     fn a_car_is_carried_on_round_its_bend_and_then_stops() {
-        let (p, v) = carry_on([0.0; 2], [20.0, 0.0], 0.5, 0.2, 0.3, 0.0);
+        let (p, v) = carry_on([0.0; 2], [20.0, 0.0], 0.5, 0.2, 0.3, 0.0, 1.0);
         assert!((p[0] - (0.1f32).sin() * 40.0).abs() < 1e-3 && (p[1] - (1.0 - (0.1f32).cos()) * 40.0).abs() < 1e-3);
         assert!((len(v) - 20.0).abs() < 1e-3);
-        let (p, v) = carry_on([0.0; 2], [20.0, 0.0], 0.0, 2.0, 0.3, 0.0);
-        assert!((p[0] - (6.0 + 5.0)).abs() < 1e-3 && len(v) == 0.0);
+        let (p, v) = carry_on([0.0; 2], [20.0, 0.0], 0.0, 2.0, 0.3, 0.0, 1.0);
+        assert!((p[0] - (6.0 + 10.0)).abs() < 1e-3 && len(v) == 0.0);
     }
 
     /// The same numbers as the client's own headers (interp.h, blend.h, jitter.h, built with g++ and called with these).
@@ -978,10 +1023,10 @@ mod tests {
             (20.0, 5.0, 0.5, 0.2, 0.3, 0.0, [4.9434, 3.1982, 19.4009, 6.9717]),
             (20.0, 5.0, -0.8, 0.25, 0.3, -7.0, [5.9202, 2.7184, 19.3928, 0.8728]),
             (3.0, 0.0, 0.2, 0.29, 0.3, -9.0, [1.5827, 2.0169, 1.3339, 0.0775]),
-            (15.0, -9.0, 0.4, 0.6, 0.3, 3.0, [9.2022, -2.0181, 6.5932, -2.9477]),
+            (15.0, -9.0, 0.4, 0.6, 0.3, 3.0, [9.9439, -2.3498, 11.5381, -5.1584]),
             (25.0, 1.0, 2.9, 0.7, 0.8, 0.0, [12.2038, 13.3069, 0.7709, 25.0081]),
         ] {
-            let (p, v) = carry_on([1.0, 2.0], [vx, vy], rate, dt, h, accel);
+            let (p, v) = carry_on([1.0, 2.0], [vx, vy], rate, dt, h, accel, 1.0);
             near(&[p[0], p[1], v[0], v[1]], &want);
         }
         for (dt, want) in [(0.05, [1.3, 1.9, 6.0, -2.0]), (0.1, [1.575, 1.8083, 4.0, -1.3333]), (0.2, [1.675, 1.775, 0.0, 0.0])] {

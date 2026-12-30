@@ -585,12 +585,19 @@ int main(int argc, char** argv) {
               "turned no further than kMaxTurn, at its speed");
         float b = interp::carryOn(p0, v, 0.0f, 0.2f, 0.3f, pos, vel);
         check(b == 0.0f && near3(pos, e0, 1e-4f), "within the horizon: carried on, not braking");
-        b = interp::carryOn(p0, v, 0.0f, 0.55f, 0.3f, pos, vel);
-        // 0.3 s at 30 m/s, then 0.25 s of a 0.5 s stop: 30 * (0.25 - 0.0625) = 5.625 m more, at 15 m/s.
-        check(std::fabs(b - 0.5f) < 1e-4f && std::fabs(pos[1] - 14.625f) < 1e-3f && std::fabs(vel[1] - 15.0f) < 1e-3f,
+        b = interp::carryOn(p0, v, 0.0f, 0.8f, 0.3f, pos, vel);
+        // 0.3 s at 30 m/s, then 0.5 s of a 1 s stop: 30 * (0.5 - 0.125) = 11.25 m more, at 15 m/s.
+        check(std::fabs(b - 0.5f) < 1e-4f && std::fabs(pos[1] - 20.25f) < 1e-3f && std::fabs(vel[1] - 15.0f) < 1e-3f,
               "past the horizon: braking (half way, at half its speed)");
         interp::carryOn(p0, v, 0.0f, 5.0f, 0.3f, pos, vel);
-        check(std::fabs(pos[1] - 16.5f) < 1e-3f && std::fabs(vel[1]) < 1e-6f, "long past it: stopped 7.5 m on, not running on");
+        check(std::fabs(pos[1] - 24.0f) < 1e-3f && std::fabs(vel[1]) < 1e-6f, "long past it: stopped 15 m on, not running on");
+        using interp::cameAfterSilence;
+        using interp::carPutBackM;
+        check(!cameAfterSilence(0, 5000) && !cameAfterSilence(5000, 5600) && cameAfterSilence(5000, 5601) && !cameAfterSilence(5000, 4990),
+              "a silence: over 600 ms with no pose, not a car's first");
+        check(carPutBackM(15.0f, 0, 100) == 15.0f && carPutBackM(15.0f, 5000, 5499) == 8.0f && carPutBackM(15.0f, 5000, 5500) == 15.0f &&
+                  carPutBackM(5.0f, 5000, 5001) == 5.0f,
+              "put at its place from 8 m off for half a second after one, from car_snap otherwise");
     }
     // A driver speeding up or braking: the car is carried on the same way.
     {

@@ -154,7 +154,18 @@ inline float runOn(float heading, float rate, float dtS) {
 constexpr float kMinTurnRate = 0.05f; // rad/s: ignore small fluctuations on a straight when correcting a copy
 constexpr float kMaxTurnRate = 3.0f;  // rad/s: a sent heading rate past this is not trusted (a spin-out, a reset)
 constexpr float kMaxTurn = 1.5f;      // rad: the most a car is turned past its newest pose
-constexpr float kCarBrakeS = 0.5f;    // s: past the horizon, from its speed to a stop
+constexpr float kCarBrakeS = 1.0f;    // s: past the horizon, from its speed to a stop
+
+// When a car's poses come again after a silence of kCarQuietMs it is behind its driver, by 7 m at 1 s of nothing for one
+// in ten. Under car_snap (15 m) it was pulled back at 12 m/s at most, for up to 1.5 s, through whatever stood there. For
+// the next kCarBackMs one more than kCarBackM off is put at its place instead, as a person is (blend.h kTeleportM).
+constexpr uint64_t kCarQuietMs = 600, kCarBackMs = 500;
+constexpr float kCarBackM = 8.0f;
+inline bool cameAfterSilence(uint64_t lastAt, uint64_t now) { return lastAt && now > lastAt && now - lastAt > kCarQuietMs; }
+// How far off its place a car is put there: `backAt`, when a pose last came after a silence (0: never).
+inline float carPutBackM(float snapM, uint64_t backAt, uint64_t now) {
+    return backAt && now - backAt < kCarBackMs ? std::min(snapM, kCarBackM) : snapM;
+}
 
 // GET_ENTITY_HEADING is the angle of (cos(z) cos(pitch),
 // sin(z) cos(roll) + cos(z) sin(pitch) sin(roll)) on recorded vehicles.

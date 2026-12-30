@@ -945,8 +945,8 @@ choice of key was made before HELLO.
   shows it that far past its newest pose), and by its driver's speeding up or braking over the last 100 ms, fading over
   0.4 s. Its place, velocity and turn are those of its poses of the last 140 ms (`interp::steady`), not of the newest
   alone, whose velocity is one frame's; the help in bends and under braking lasts as long; once even the time people are shown at passes that, its driver has gone
-  quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
-  `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
+  quiet and it brakes to a stop in 1 s. A new pose that moves the point it follows is eased in over
+  `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m; 8 m in the half second after a silence of 0.6 s or more) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
 - A car seen from outside (client/smoothride.h): within 60 m, on its wheels and an even road, its heading follows by a
   small push every frame while it is under 9 degrees off; past that its angle is written every frame, letting out what
