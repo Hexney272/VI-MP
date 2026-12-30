@@ -111,6 +111,12 @@ function GetNumPlayerIndices() end
 ---@return integer #Number of entries for that metadata key.
 function GetNumResourceMetadata(resourceName, metadataKey) end
 
+--- A person's armour (stub returning 0).
+--- A player's game does not tell the server its armour. Frameworks ask when they save a player.
+---@param ped integer #Server entity ID.
+---@return integer #Always 0.
+function GetPedArmour(ped) end
+
 --- Returns the player's remote IP and port.
 ---@param playerId integer|string #Player server ID.
 ---@return string|nil #Remote UDP socket address ('ip:port') or nil.
@@ -162,6 +168,11 @@ function GetPlayerPing(playerId) end
 ---@param playerId integer|string #Player server ID.
 ---@return integer #Current routing bucket ID (0 by default).
 function GetPlayerRoutingBucket(playerId) end
+
+--- Tells how long a player has been on the server.
+---@param playerId integer|string #Player server ID.
+---@return integer #Whole seconds since the player joined; 0 for one who is not here.
+function GetPlayerTimeOnline(playerId) end
 
 --- The wanted stars a player's own game shows them.
 --- 0 for a client that does not say them (0.3.9 and older).
@@ -322,6 +333,12 @@ function SetEntityDistanceCullingRadius(entity, radius) end
 ---@return boolean #True once the player's game was told.
 ---@return string #Why not.
 function SetEntityHeading(ped, heading) end
+
+--- Accepted for FiveM frameworks; changes nothing.
+--- Frameworks ask whether it exists, to tell a server that is new enough.
+---@param entity integer #Server entity ID.
+---@param mode integer #FiveM's mode, 0 to 2.
+function SetEntityOrphanMode(entity, mode) end
 
 --- Assigns a synced entity to an isolated routing bucket.
 ---@param entity integer #Server entity network ID.

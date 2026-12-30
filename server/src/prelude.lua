@@ -87,6 +87,7 @@ local current = nil
 -- The profiler (docs/CONSOLE.md): while it records, each run of a thread or a handler is a scope named after where its
 -- function was written ("chat/client.lua:12"). Our own wrappers have no name: what they run is told apart by `of`.
 local labels = setmetatable({}, { __mode = 'k' })
+local getinfo = debug and debug.getinfo  -- Lua's own: prelude_compat.lua gives scripts FiveM's
 local function label(fn)
 	local l = labels[fn]
 	if l == nil then
@@ -95,7 +96,7 @@ local function label(fn)
 		if type(fn) ~= 'function' then from = nil
 		elseif host.fn_where then from, line = host.fn_where(fn)
 		else
-			local i = debug.getinfo(fn, 'S')
+			local i = getinfo(fn, 'S')
 			from, line = i.source, i.linedefined
 		end
 		from = from and from:match('^@(.+)$')
@@ -839,6 +840,8 @@ if IS_SERVER then
 	function GetPlayerEndpoint(id) return host.player_endpoint(tonumber(id) or 0) end
 	-- Measured round-trip time in whole milliseconds; 0 while unmeasured or not connected.
 	function GetPlayerPing(id) return host.player_ping(tonumber(id) or 0) end
+	-- Whole seconds since the player joined; 0 for one who is not here.
+	function GetPlayerTimeOnline(id) return host.player_online(tonumber(id) or 0) end
 	function DropPlayer(id, reason) host.drop_player(tonumber(id) or 0, tostring(reason or '')) end
 	-- The name the others see on a player: its name tag, the player list, players.json (a roleplay character's name,
 	-- say). At most 32 bytes; '' or nil gives the player's own name back. GetPlayerName, the identifiers, the log and

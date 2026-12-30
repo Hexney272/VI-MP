@@ -197,6 +197,8 @@ pub struct PlayerInfo {
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
     pub ping: i64,
+    /// GetPlayerTimeOnline counts from here.
+    since: Option<Instant>,
     last_seen: LastSeen,
     pub endpoint: String,
     pub license: Option<String>,
@@ -1109,6 +1111,11 @@ impl Runtime {
         t.set(
             "player_pos",
             lua.create_function(move |_, Net(id): Net| Ok(h.lock().unwrap().players.get(&id).and_then(|p| p.pos).map(|p| p.to_vec())))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "player_online",
+            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).and_then(|p| p.since).map_or(0, |s| s.elapsed().as_secs())))?,
         )?;
         let h = host.clone();
         t.set(
@@ -2266,7 +2273,7 @@ impl Runtime {
                 voice_muted: false,
                 name: name.to_string(),
                 pos: None,
-                ping: 0,
+                ping: 0, since: Some(Instant::now()),
                 last_seen,
                 endpoint: endpoint.to_string(),
                 license: license.map(str::to_string),
@@ -2334,7 +2341,7 @@ impl Runtime {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
             let info = PlayerInfo {
-                voice_muted: false, name: name.to_string(), pos: None, ping: 0, last_seen,
+                voice_muted: false, name: name.to_string(), pos: None, ping: 0, since: Some(Instant::now()), last_seen,
                 endpoint: endpoint.to_string(), license: license.map(str::to_string), discord,
             };
             h.players.insert(id, info);
@@ -3738,6 +3745,40 @@ mod tests {
         for want in ["moved true", "turned true", "kept false no player's game runs this vehicle now", "held false not a connected player"] {
             assert!(said.iter().any(|s| s.contains(want)), "{want}: {said:#?}");
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What FiveM's libraries ask as they load: ox_lib and esx_lib tell their own files by their names, and ESX does not
+    /// save a player whose armour and time online it cannot read.
+    #[test]
+    fn what_ox_lib_and_esx_ask_of_the_server() {
+        let root = tmp("frameworks");
+        let resource = res(&root, "mylib", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'resource/s.lua'\n"),
+            ("resource/s.lua", r#"
+                msgpack.setoption('ignore_invalid', true)
+                local exported = {}
+                local lib = setmetatable({}, { __newindex = function(self, k, fn)
+                    rawset(self, k, fn)
+                    if debug.getinfo(2, 'S').short_src:find('@mylib/resource') then exported[#exported + 1] = k end
+                end })
+                function lib.first() end
+                load('local lib = ... function lib.second() end', '@@other/imports/x.lua')(lib)
+                local here = debug.getinfo(1, 'Sl')
+                RegisterCommand('ask', function()
+                    SetConvar('test_ask', table.concat({
+                        table.concat(exported, ','), here.source, here.currentline, debug.getinfo(lib.first, 'S').short_src, debug.getinfo(print, 'S').what,
+                        tostring(debug.getinfo(99)), GetPlayerTimeOnline(7), GetPlayerTimeOnline('7'), GetPlayerTimeOnline(9), GetPedArmour(7),
+                    }, ' '))
+                    SetEntityOrphanMode(7, 2)
+                end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.player_joined(7, "Ana", "127.0.0.1:10007", None);
+        assert!(rt.command("ask", 0));
+        assert_eq!(rt.convar("test_ask").as_deref(), Some("first @@mylib/resource/s.lua 10 @mylib/resource/s.lua Lua nil 0 0 0 0"));
         let _ = std::fs::remove_dir_all(root);
     }
 

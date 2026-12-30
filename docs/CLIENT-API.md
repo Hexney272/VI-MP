@@ -25,7 +25,7 @@ For server-side scripting, events, console commands, and `server.cfg`, see [SERV
 
 Client scripts are downloaded from whichever server a player joins, so `vimp.dll` runs each resource in an isolated, sandboxed **CfxLua (Lua 5.4 + LuaGLM)** state:
 
-- **Allowed standard libraries:** base, `coroutine`, `table`, `string`, `math`, `utf8`; `os` (`clock`, `date`, `time`, `difftime` only); `debug` (`traceback` only).
+- **Allowed standard libraries:** base, `coroutine`, `table`, `string`, `math`, `utf8`; `os` (`clock`, `date`, `time`, `difftime` only); `debug` (`traceback`, and `debug.getinfo` (of a function or a level of the stack: where it was written, its line, name and arguments; not the function itself, its locals or its upvalues)).
 - **Blocked:** `io`, `package`, `require`, `dofile`, `loadfile`, `string.dump`, FFI, and binary Lua bytecode chunks (`load` enforces text mode `'t'`).
 - **Path & name guards:** resource names must be 1–64 chars of `A-Z a-z 0-9 _ -` (no Windows device names); resource file paths must be relative `/`-separated with no `..`, `\`, or `:`.
 - **Client KVP isolation:** `SetResourceKvp*` writes strictly inside the client data folder, separately for each server address and resource.

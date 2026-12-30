@@ -1768,6 +1768,27 @@ int h_fn_where(lua_State* L) {
     lua_pushinteger(L, std::max(0, d.linedefined));
     return 2;
 }
+// debug.getinfo for a script, of a function or a level of the stack (1: who calls this): what "Slnu" gives. The function
+// itself, its upvalues and its locals stay out of reach (script_sandbox.h). nil past the last level.
+int h_debug_info(lua_State* L) {
+    lua_Debug d;
+    if (lua_isfunction(L, 1)) {
+        lua_pushvalue(L, 1);
+        lua_getinfo(L, ">Slnu", &d);
+    } else {
+        const lua_Integer level = luaL_checkinteger(L, 1);
+        if (level < 0 || level > 1000 || !lua_getstack(L, static_cast<int>(level), &d)) return 0;
+        lua_getinfo(L, "Slnu", &d);
+    }
+    lua_createtable(L, 0, 11);
+    const auto text = [&](const char* k, const char* v) { if (v) lua_pushstring(L, v), lua_setfield(L, -2, k); };
+    const auto number = [&](const char* k, int v) { lua_pushinteger(L, v), lua_setfield(L, -2, k); };
+    text("source", d.source), text("short_src", d.short_src), text("what", d.what), text("name", d.name), text("namewhat", d.namewhat);
+    number("linedefined", d.linedefined), number("lastlinedefined", d.lastlinedefined), number("currentline", d.currentline);
+    number("nups", d.nups), number("nparams", d.nparams);
+    lua_pushboolean(L, d.isvararg), lua_setfield(L, -2, "isvararg");
+    return 1;
+}
 int h_prof_exit(lua_State*) { g_prof.exitScope(profNow()); return 0; }
 int h_print(lua_State* L) { logLine("[" + vmOf(L)->name + "] " + luaL_checkstring(L, 1)); return 0; }
 int h_error(lua_State* L) { reportError(vmOf(L)->name, luaL_checkstring(L, 1)); return 0; }
@@ -4376,7 +4397,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"game_event_registered", h_game_event_registered},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
         {"prof_on", h_prof_on}, {"prof_enter", h_prof_enter}, {"prof_leave", h_prof_leave}, {"prof_exit", h_prof_exit},
-        {"fn_where", h_fn_where},
+        {"fn_where", h_fn_where}, {"debug_info", h_debug_info},
         {"voice_active", h_voice_active},
     };
     lua_newtable(L);

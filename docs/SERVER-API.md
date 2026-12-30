@@ -238,6 +238,9 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetEntityHeading(ent)` | `ent: integer` | `number` (**radians**) | As the game gives it to a client script; `math.deg(h) % 360` for degrees. |
 | `GetEntityModel(ent)` | `ent: integer` | `integer` (**64-bit key**) | As the client's `GetEntityModel`; `('0x%016X'):format(...)` is the form `playerModelChanged` gives. `0` until its game said it. A `BigInt` in JavaScript when it passes 2^53; C#'s `API.GetEntityModel` keeps the low 32 bits, `Function.Call<ulong>(Hash.GET_ENTITY_MODEL, ent)` gives the whole key. |
 | `GetEntityHealth(ent)` | `ent: integer` | `integer` | A person's health, `0` when dead. `0` for a vehicle. |
+| `GetPedArmour(ped)` | `ped: integer` | `integer` | Always `0`: a player's game does not tell the server its armour. |
+| `GetPlayerTimeOnline(id)` | `id: player id` | `integer` | Whole seconds since the player joined; `0` for one who is not here. |
+| `SetEntityOrphanMode(ent, mode)` | `ent: integer`, `mode: integer` | — | Accepted for FiveM's frameworks, and changes nothing. |
 | `GetPlayerWantedLevel(id)` | `id: integer` | `integer` | The wanted stars that player's own game shows them, `0` to `5`. `0` for a client that does not say them (0.3.9 and older). |
 | `GetSelectedPedWeapon(ped)` | `ped: integer` | `integer` (hash) | The weapon in hand, to compare with `GetHashKey('WEAPON_...')`; `WEAPON_UNARMED` with empty hands, `0` when not known. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: integer`, `last?: boolean` | `integer` (`0` if none) | The vehicle it sits in; with `last`, the one it was in before that. A seat the server refused (taken, or too far from the player) does not count. |

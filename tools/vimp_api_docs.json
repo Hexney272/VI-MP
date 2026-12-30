@@ -1132,6 +1132,66 @@
       "example": "local elapsed = GetPlayerLastMsg(source)"
     },
     {
+      "name": "GetPlayerTimeOnline",
+      "category": "Players",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Player server ID."}
+      ],
+      "returns": [
+        {"name": "seconds", "type": "integer", "desc": "Whole seconds since the player joined; 0 for one who is not here."}
+      ],
+      "summary": "Tells how long a player has been on the server.",
+      "notes": "",
+      "example": "local seconds = GetPlayerTimeOnline(source)"
+    },
+    {
+      "name": "GetPedArmour",
+      "category": "Entities",
+      "side": "server",
+      "origin": "stub",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Server entity ID."}
+      ],
+      "returns": [
+        {"name": "armour", "type": "integer", "desc": "Always 0."}
+      ],
+      "summary": "A person's armour (stub returning 0).",
+      "notes": "A player's game does not tell the server its armour. Frameworks ask when they save a player.",
+      "example": "local armour = GetPedArmour(GetPlayerPed(source))"
+    },
+    {
+      "name": "SetEntityOrphanMode",
+      "category": "Entities",
+      "side": "server",
+      "origin": "stub",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity ID."},
+        {"name": "mode", "type": "integer", "desc": "FiveM's mode, 0 to 2."}
+      ],
+      "returns": [],
+      "summary": "Accepted for FiveM frameworks; changes nothing.",
+      "notes": "Frameworks ask whether it exists, to tell a server that is new enough.",
+      "example": "SetEntityOrphanMode(vehicle, 2)"
+    },
+    {
+      "name": "debug.getinfo",
+      "category": "Utilities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "target", "type": "function|integer", "desc": "A function, or a level of the stack (1: the caller)."},
+        {"name": "what", "type": "string", "desc": "Lua's own letters; a client script always gets \"Slnu\"."}
+      ],
+      "returns": [
+        {"name": "info", "type": "table|nil", "desc": "source, short_src, currentline, linedefined, name, nparams..."}
+      ],
+      "summary": "Tells where code was written, with file names as FiveM has them (short_src is \"@res/file.lua\").",
+      "notes": "On the client the function itself, its locals and its upvalues are left out.",
+      "example": "local file = debug.getinfo(1, 'S').short_src"
+    },
+    {
       "name": "GetPlayerPing",
       "category": "Players",
       "side": "server",

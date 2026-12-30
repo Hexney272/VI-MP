@@ -43,6 +43,7 @@
 source = nil
 
 Citizen = {}
+debug = {}
 json = {}
 msgpack = {}
 promise = {}
@@ -747,6 +748,13 @@ function TriggerEventInternal(eventName, payload) end
 --- Must be called inside a thread (CreateThread, event handler, command callback, or SetTimeout). Calling Wait() outside a coroutine raises an error.
 ---@param ms number #Milliseconds to yield. 0 resumes on the next tick/frame.
 function Wait(ms) end
+
+--- Tells where code was written, with file names as FiveM has them (short_src is "@res/file.lua").
+--- On the client the function itself, its locals and its upvalues are left out.
+---@param target function|integer #A function, or a level of the stack (1: the caller).
+---@param what string #Lua's own letters; a client script always gets "Slnu".
+---@return table|nil #source, short_src, currentline, linedefined, name, nparams...
+function debug.getinfo(target, what) end
 
 --- Declares or invokes cross-resource exported functions (exports('name', fn) and exports.res:name(...)).
 ---@type VimpExports

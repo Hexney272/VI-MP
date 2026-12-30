@@ -8,6 +8,39 @@ __host = nil
 local RES = GetCurrentResourceName()
 local IS_SERVER = IsDuplicityVersion()
 
+-- msgpack.setoption: ox_lib asks for `ignore_invalid` as each script starts, and what cannot be sent is always nil here.
+if msgpack and not msgpack.setoption then function msgpack.setoption() end end
+
+-- ---- debug.getinfo ---------------------------------------------------------------------------------
+-- FiveM names a resource's file "@@res/file.lua", so its short_src is "@res/file.lua"; here it is "@res/file.lua" and
+-- "res/file.lua", which stays so in errors and the profiler. Libraries tell their own files by that name: ox_lib and
+-- esx_lib export what `lib` is given only from "@ox_lib/resource", and `lib.require` finds whose script calls it.
+do
+	local real, info = debug.getinfo, host.debug_info
+	local function named(i)
+		if i and i.source and i.source:match('^@[^@]') then
+			i.source = '@' .. i.source
+			i.short_src = '@' .. i.short_src
+		end
+		return i
+	end
+	if real then
+		function debug.getinfo(of, ...)
+			-- One level more: this function's own. Not a tail call, which would have none.
+			local i
+			if type(of) == 'number' then i = real(of + 1, ...) else i = real(of, ...) end
+			return named(i)
+		end
+	elseif info then
+		-- The game's scripts: where a function or a level was written and what it takes, and nothing that reaches into it.
+		function debug.getinfo(of)
+			local i
+			if type(of) == 'number' then i = info(of + 1) else i = info(of) end
+			return named(i)
+		end
+	end
+end
+
 -- ---- timers ----------------------------------------------------------------------------------------
 -- SetTimeout gives an id that ClearTimeout takes.
 local timers, nextTimer = {}, 0
@@ -389,6 +422,8 @@ if IS_SERVER then
 	function SetEntityRoutingBucket(net, bucket)
 		host.set_entity_bucket(tonumber(net) or 0, tonumber(bucket) or 0)
 	end
+	-- Changes nothing. Frameworks ask whether it exists, to tell a server that is new enough.
+	function SetEntityOrphanMode(entity, mode) end
 	function GetEntityRoutingBucket(net)
 		return host.entity_bucket(tonumber(net) or 0)
 	end
@@ -406,6 +441,8 @@ if IS_SERVER then
 	function IsPedAPlayer(ped) return host.entity_kind(tonumber(ped) or 0) == 1 end
 	function GetEntityHeading(ent) return host.entity_heading(tonumber(ent) or 0) or 0.0 end
 	function GetEntityModel(ent) return host.entity_model(tonumber(ent) or 0) or 0 end
+	-- Always 0: a player's game does not tell the server its armour. Frameworks ask when they save a player.
+	function GetPedArmour(ent) return 0 end
 	function GetEntityHealth(ent) return host.entity_health(tonumber(ent) or 0) or 0 end
 	-- The wanted stars a player's own game shows them; 0 for a client that does not say them (0.3.9 and older).
 	function GetPlayerWantedLevel(player) return host.entity_stars(tonumber(player) or 0) or 0 end

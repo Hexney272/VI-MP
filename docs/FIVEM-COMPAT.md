@@ -53,7 +53,7 @@ copied.
 **Exists.** CfxLua (FiveM's Lua 5.4) on the server (mlua) and in `vimp.dll`, one state per resource, with the same prelude
 (`server/src/prelude.lua`). Threads (`CreateThread`, `Wait`, `SetTimeout`), basic promises, `Citizen.Await`,
 `Citizen.InvokeNative` with its result markers and pointer values, `msgpack`, `json`, vectors as tables,
-`` `hash` `` literals and `debug.traceback`.
+`` `hash` `` literals, `debug.traceback` and `debug.getinfo`, which names files as FiveM does (`@res/file.lua`): ox_lib and esx_lib export only what is defined in a file of theirs.
 
 **Possible and clear.**
 
@@ -86,7 +86,7 @@ Client scripts come from the server a player joins, so `vimp.dll` treats them, a
 for them, as untrusted.
 
 - **Libraries** (`client/script_sandbox.cpp`): base, `coroutine`, `table`, `string`, `math`, `utf8`; `os` with
-  only `clock`, `date`, `time` and `difftime`; `debug` with only `traceback`. No `io`, `package`, `require`,
+  only `clock`, `date`, `time` and `difftime`; `debug` with only `traceback` and a `getinfo` that says where code was written. No `io`, `package`, `require`,
   `dofile`, `loadfile`, `string.dump` or FFI. `load` reads text only: a binary chunk is refused whatever mode is
   asked for.
 - **Names and paths** (`client/script_guard.h`): a resource name is 1 to 64 of `A-Z a-z 0-9 _ -` and not a
